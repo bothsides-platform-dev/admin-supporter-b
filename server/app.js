@@ -48,6 +48,7 @@ import {
   meterBillingRoute,
 } from './billing.js';
 import { initVideos, handleVideos, runVideoQueue } from './videos.js';
+import { handleVideoPlans } from './video-plans.js';
 import { runMobileQueue } from './rank-mobile.js';
 import { initRanks, handleRanks, runRankQueue } from './ranks.js';
 import { handleApprovals } from './approvals.js';
@@ -183,6 +184,7 @@ export function createApp(options = {}) {
     handlePersonas,
     sourceRoute,
     feedRoute,
+    handleVideoPlans,
     handleVideos,
     handleRanks,
     handleAnalytics,

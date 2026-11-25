@@ -16,7 +16,7 @@ const imageCodecs = new Map([
 const maxAudioBytes = 4 * 1024 * 1024;
 const runOptions = { timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 160000 };
 const held = " WHERE id=? AND status='running' AND attempt_id=?";
-function ttsConfig(env = {}) {
+export function ttsConfig(env = {}) {
   const base = (env.VIDEO_TTS_BASE_URL || env.AI_BASE_URL || 'https://api.openai.com/v1').replace(
     /\/+$/,
     '',

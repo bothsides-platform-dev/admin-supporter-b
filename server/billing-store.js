@@ -239,6 +239,9 @@ const rates = {
   '/api/personas/remix': ['베스트 콘텐츠 리믹스', 10],
   '/api/carousels/slide-image': ['카드뉴스 이미지 생성', 5],
   '/api/carousels/extract-template': ['카드뉴스 템플릿 추출', 5],
+  // Posteady charges each step 10 and charges topic search only when it finds candidates to choose from.
+  '/api/videos/scenes/topics': ['릴스·쇼츠 주제 찾기', 10],
+  '/api/videos/scenes/plan': ['릴스·쇼츠 대본 생성', 10],
 };
 function rate(ctx) {
   if (ctx.method !== 'POST' || (ctx.pathname === '/api/carousels/generate' && ctx.body.mode === 'text'))
@@ -323,7 +326,8 @@ export async function meterBillingRoute(ctx, dispatch) {
     transaction(ctx.db, () => {
       const row = ctx.db.prepare("SELECT * FROM billing_uses WHERE id=? AND state='pending'").get(id);
       if (!row) fail(409, '요청 유효 시간이 지났습니다. 다시 시도하세요.');
-      if (response.status >= 400) release(ctx.db, row);
+      // A handler can report a result that is free, such as a topic search with one candidate.
+      if (response.status >= 400 || response.data?.charged === false) release(ctx.db, row);
       else
         ctx.db
           .prepare("UPDATE billing_uses SET state='done',result=? WHERE id=?")

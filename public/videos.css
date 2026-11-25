@@ -312,3 +312,74 @@
 .vc-export::backdrop { background: rgb(19 36 27 / .55); }
 .vc-export video { width: 100%; max-height: 25vh; background: #14221c; border-radius: .4rem; }
 .vc-export [role=status]:empty { display: none; }
+.vs-plan {
+  background: white;
+  padding: 1.1rem;
+  border: 1px solid #d5dcd7;
+  border-radius: 0.85rem;
+  margin-bottom: 1rem;
+  min-width: 0;
+}
+.vs-plan summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.vp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.vp-step {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.vp-step h3 {
+  margin: 0;
+}
+.vp-step fieldset {
+  border: 1px solid #d5dcd7;
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.vp-step .vc-modes {
+  margin: 0;
+}
+.vp-import {
+  display: grid;
+  gap: 0.6rem;
+}
+.vp-import[hidden] {
+  display: none;
+}
+.vs-workspace label.vc-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.vs-workspace .vc-check input {
+  width: auto;
+  margin-top: 0.2rem;
+}
+.vp-topic span {
+  display: grid;
+  gap: 0.2rem;
+}
+.vs-workspace .vp-step button {
+  justify-self: start;
+}
+.vs-workspace [data-plan-start] {
+  background: #214c38;
+  color: white;
+  border-color: #214c38;
+}
+@media (max-width: 960px) {
+  .vp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

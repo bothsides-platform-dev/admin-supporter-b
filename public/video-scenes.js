@@ -2,6 +2,7 @@ import {costLabel,acceptVideoCost} from './video-costs.js';
 import {approvedExport} from './creative-check.js';
 import {editionControls} from './creative-editions.js';
 import { openVideoExports } from './video-exports.js';
+import { mountPlanner } from './video-planner.js';
 const escapeHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -28,6 +29,7 @@ export async function renderSceneEditor(
   root.innerHTML = `<div class="vs-workspace"><section class="vs-library">
     <h2>대본으로 영상 만들기</h2><label>저장한 편집본<select data-project></select></label>
     <div data-editions></div><button type="button" data-new>새 편집본</button></section>
+    <div data-planner></div>
     <div class="vs-editor"><section class="vs-controls"><label>영상 제목<input data-title maxlength="120"></label>
       <details data-script-panel><summary>대본에서 장면 나누기</summary>
         <label>전체 대본<textarea data-script rows="5" placeholder="빈 줄로 장면을 구분하세요."></textarea></label>
@@ -398,7 +400,35 @@ export async function renderSceneEditor(
   find('[data-tts]').textContent = data.canNarrate
     ? '내보낼 때 선택한 AI 음성이 대본을 읽습니다. 같은 대본과 음성은 워크스페이스에 저장한 합성 결과를 재사용합니다.'
     : '음성 서비스 설정 후 AI 내레이션을 사용할 수 있습니다. 무음 영상은 바로 만들 수 있습니다.';
-  if (source) {
+  if (!readonly) {
+    const [posts, media] = await Promise.all([
+      api('/api/posts').catch(() => []),
+      api('/api/media').catch(() => []),
+    ]);
+    mountPlanner(find('[data-planner]'), {
+      api,
+      source,
+      canNarrate: data.canNarrate,
+      managed: data.managedCredits,
+      posts: posts.filter((p) => p.status !== 'template'),
+      media: media.filter((m) => /^(application\/pdf|text\/|image\/(png|jpeg|webp))/.test(m.mime)),
+      status: (message) => (find('[data-status]').textContent = message),
+      run: act,
+      // A plan opens as a new edit so its narration is billed as a first script, not as scene edits.
+      apply(plan) {
+        if (dirty && !window.confirm('저장하지 않은 장면 편집을 닫고 AI 대본을 새 편집본으로 열까요?')) return;
+        const voice = draft.voice !== 'none' ? draft.voice : data.voices[0];
+        reset();
+        draft = { title: plan.title, voice: plan.narration ? voice : 'none', scenes: plan.scenes };
+        changed();
+        edit();
+        find('[data-status]').textContent =
+          plan.scenes.length +
+          '개 장면으로 대본을 만들었습니다. 문장·순서·사진을 고친 뒤 편집본을 저장하세요.' +
+          (plan.total ? ' 금칙어 ' + plan.total + '건: ' + [...new Set(plan.matches.map((m) => m.label + ' "' + m.term + '"'))].join(', ') : '');
+      },
+    });
+  } else if (source) {
     find('[data-script]').value = source;
     find('[data-script-panel]').open = true;
   }
