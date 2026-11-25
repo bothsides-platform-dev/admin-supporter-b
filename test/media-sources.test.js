@@ -79,7 +79,7 @@ const stockDeck = (slides) => ({
 test('turned-off free images are hidden and cannot be added, while placed photos stay', async (t) => {
   const { call, sources } = await setup(t);
   assert.equal((await call('/api/stock')).data.blocked, false);
-  const deck = await call('/api/carousels', stockDeck(['asset', null]));
+  const deck = await call('/api/carousels', { ...stockDeck(['asset', null]), requestId: 'deck-1' });
   assert.equal(deck.status, 201, JSON.stringify(deck.data));
 
   await sources(false, true);
@@ -96,6 +96,10 @@ test('turned-off free images are hidden and cannot be added, while placed photos
   );
   assert.equal(kept.status, 200, JSON.stringify(kept.data));
   assert.equal((await call('/api/carousels', stockDeck(['asset']))).status, 403);
+  // A create retried with its request ID returns the deck saved before the source was turned off.
+  const retried = await call('/api/carousels', { ...stockDeck(['asset', null]), requestId: 'deck-1' });
+  assert.equal(retried.status, 201, JSON.stringify(retried.data));
+  assert.equal(retried.data.id, deck.data.id);
   const added = await call('/api/carousels', stockDeck([null]));
   assert.equal(
     (await call('/api/carousels/' + added.data.id, { ...stockDeck(['asset']), revision: 1 }, 'PUT')).status,
@@ -183,6 +187,9 @@ test('brand rules can be read from another workspace the person edits, but not f
       .prepare("INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES(?,'[]',?,3,?)")
       .run(id, JSON.stringify(['최저가']), JSON.stringify({ phrases: [{ text: '광고', at: 'every', languages: [] }] }));
   }
+  app.db.prepare("UPDATE voice_settings SET locales=? WHERE workspace_id='second'").run(
+    JSON.stringify([{ language: '영어', voice: 'Use we', cta: 'Join us' }]),
+  );
   const read = (from) =>
     fetch(origin + '/api/personas/import?workspace=' + from, { headers: { cookie, 'x-workspace-id': ws } });
   const second = await read('second');
@@ -191,6 +198,20 @@ test('brand rules can be read from another workspace the person edits, but not f
   assert.deepEqual(rules.terms, ['최저가']);
   assert.deepEqual(rules.phrases, [{ text: '광고', at: 'every', languages: [] }]);
   assert.equal(rules.version, undefined);
+  // Per-language tone and CTA stay with each workspace.
+  assert.equal(rules.locales, undefined);
+  // A REST key has no person to check, so it cannot read another workspace.
+  const key = await (
+    await fetch(origin + '/api/keys', {
+      method: 'POST',
+      headers: { cookie, 'x-workspace-id': ws, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '자동화' }),
+    })
+  ).json();
+  const byKey = await fetch(origin + '/api/personas/import?workspace=second', {
+    headers: { authorization: 'Bearer ' + key.token },
+  });
+  assert.equal(byKey.status, 403);
   assert.equal((await read('viewer')).status, 404);
   assert.equal((await read('foreign')).status, 404);
   // Reading does not change the current workspace.

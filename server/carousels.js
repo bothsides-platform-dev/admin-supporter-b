@@ -251,7 +251,6 @@ export async function handleCarousels(ctx) {
       );
     } else if (!id && method === 'POST') {
       const deck = parseDeck(body, ctx);
-      checkNewStock(ctx, deck);
       const requestId =
         body.requestId === undefined ? null : string(body.requestId, 100, '요청 ID', true);
       const saved = transaction(db, () => {
@@ -272,6 +271,8 @@ export async function handleCarousels(ctx) {
           if (!row) throw new InputError('이미 삭제한 카드뉴스입니다.', 410);
           return read(row);
         }
+        // Checked after a replay, so a retried create returns the saved deck.
+        checkNewStock(ctx, deck);
         const newId = randomUUID(),
           updatedAt = new Date().toISOString();
         db.prepare(

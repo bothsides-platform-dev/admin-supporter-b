@@ -451,10 +451,19 @@ export async function renderPersonas(root, ctx) {
         actionButton(
           '다른 워크스페이스에서 가져오기',
           async () => {
-            const has = original.terms.length || original.nouns.length || original.phrases.length || original.confusables.length;
-            if (has && !window.confirm('지금 규칙 대신 가져온 규칙으로 채울까요? 저장해야 적용됩니다.')) return;
+            const has =
+              original.terms.length ||
+              original.nouns.length ||
+              original.phrases.length ||
+              original.confusables.length ||
+              original.company.homepage ||
+              original.company.intro ||
+              !original.sources.stock ||
+              !original.sources.ai;
+            if (has && !window.confirm('지금 규칙 대신 가져온 규칙으로 채울까요? 언어별 말투와 CTA는 그대로 두며, 저장해야 적용됩니다.'))
+              return;
             const imported = await ctx.api('/api/personas/import?workspace=' + encodeURIComponent(from.value));
-            state.settings = { ...imported, version: original.version };
+            state.settings = { ...imported, locales: original.locales, version: original.version };
             await show();
             ctx.notify('가져온 규칙을 확인하고 규칙 저장을 누르세요.');
           },
