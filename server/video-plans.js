@@ -2,6 +2,7 @@ import { fail, stringField } from './common.js';
 import { checkExpressions, voiceSettings } from './personas.js';
 import { ttsConfig } from './video-scenes.js';
 import { ctaLimit, phrasePlaces, planLanguages, planTypes } from '../public/video-plan-options.js';
+import { correctText, nameFixes } from '../public/brand-rules.js';
 
 // Limits match normalize() in video-scenes.js, so a plan can be saved and rendered as returned.
 const maxScenes = 16,
@@ -129,6 +130,11 @@ function place(scenes, phrase, at) {
 
 export async function planScenes(ctx) {
   const o = options(ctx);
+  // AI output gets the language's official names, so the exact lines are spelled the same way
+  // before they are requested and checked; otherwise a corrected line would be added twice.
+  const fix = nameFixes(voiceSettings(ctx.db, ctx.workspaceId).nouns, o.language);
+  o.phrases = o.phrases.map((p) => ({ ...p, text: correctText(p.text, fix) }));
+  o.ctaText = correctText(o.ctaText, fix);
   const extra = o.phrases.length + (o.ctaText ? 1 : 0),
     room = maxScenes - extra;
   const parsed = json(await ctx.generate(planPrompt(o, room)));

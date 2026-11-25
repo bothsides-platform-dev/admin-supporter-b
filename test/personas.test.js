@@ -280,8 +280,8 @@ test('brand rules are validated, kept when omitted and kept apart from banned te
       () => call('PUT', '/settings', { version: 2, locales: [], terms: [], ...body }),
       (e) => e.status === 400 && pattern.test(e.message),
     );
-  await rejected({ nouns: [{ official: 'A', wrong: ['a'] }] }, /정식 표기를 틀리기 쉬운 표기로/);
-  await rejected({ nouns: [{ official: 'A', wrong: ['B'] }, { official: 'C', wrong: ['b'] }] }, /두 번/);
+  await rejected({ nouns: [{ official: 'A', wrong: ['A'] }] }, /정식 표기를 틀리기 쉬운 표기로/);
+  await rejected({ nouns: [{ official: 'A', wrong: ['B'] }, { official: 'C', wrong: ['B'] }] }, /두 번/);
   await rejected(
     { nouns: [{ official: '김민수', wrong: ['김민서'] }], confusables: rules.confusables },
     /헷갈리기 쉬운 이름에 적은 이름/,
@@ -303,8 +303,12 @@ test('AI results use official spellings and the prompt carries names and company
       return Response.json({ choices: [{ message: { content } }] });
     },
   };
-  content = '포스티디와 POSTEDDY, Studio Pro와 Studio를 소개합니다. 김민서 디자이너';
-  assert.equal(await generate(ctx, '소개'), '포스테디와 포스테디, Studio Pro와 Studio Pro를 소개합니다. 김민서 디자이너');
+  // Matching is exact: an unlisted case such as POSTEDDY stays as written.
+  content = '포스티디와 Posteddy, POSTEDDY, Studio Pro와 Studio를 소개합니다. 김민서 디자이너';
+  assert.equal(
+    await generate(ctx, '소개'),
+    '포스테디와 포스테디, POSTEDDY, Studio Pro와 Studio Pro를 소개합니다. 김민서 디자이너',
+  );
   const system = outbound.messages[0].content;
   assert.match(system, /"official":"포스테디"/);
   assert.match(system, /never substitute one name for another/);
@@ -318,4 +322,16 @@ test('AI results use official spellings and the prompt carries names and company
     list: ['Posteady'],
   });
   assert.match(outbound.messages[0].content, /"official":"Posteady"/);
+});
+
+test('name corrections leave links, email addresses, accounts and hashtags as written', async () => {
+  const { nameFixes, correctText } = await import('../public/brand-rules.js');
+  const rule = nameFixes([{ official: 'Posteady', wrong: ['Posteddy', 'posteady'], languages: [] }]);
+  assert.equal(
+    correctText('https://posteady.com/Posteddy-guide help@posteady.com @posteady #posteady posteady Posteddy', rule),
+    'https://posteady.com/Posteddy-guide help@posteady.com @posteady #posteady Posteady Posteady',
+  );
+  // An official spelling that contains a wrong spelling is left intact.
+  const longer = nameFixes([{ official: 'Studio Pro', wrong: ['Studio'], languages: [] }]);
+  assert.equal(correctText('Studio Pro, Studio', longer), 'Studio Pro, Studio Pro');
 });

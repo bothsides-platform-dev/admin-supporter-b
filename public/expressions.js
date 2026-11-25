@@ -12,13 +12,16 @@ function pattern(term) {
   return words.length ? new RegExp(words.map(escape).join('\\s*'), 'giu') : null;
 }
 
+// Addresses, email addresses, @accounts and #hashtags, as [start, end) ranges in order.
+export const skipRanges = (text) => [...text.matchAll(skipped)].map((m) => [m.index, m.index + m[0].length]);
+
 export function findExpressions(terms, sections) {
   const patterns = terms.map((term) => [term, pattern(term)]).filter(([, re]) => re);
   const matches = [];
   let total = 0;
   for (const [section, { label = '', text = '' }] of sections.entries()) {
     if (!text) continue;
-    const ignore = [...text.matchAll(skipped)].map((m) => [m.index, m.index + m[0].length]);
+    const ignore = skipRanges(text);
     const starts = [0];
     for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1);
     for (const [term, re] of patterns) {

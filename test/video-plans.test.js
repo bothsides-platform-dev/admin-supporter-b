@@ -243,3 +243,31 @@ test('a prompt plans one video without topic choice and passes the request as da
   assert.doesNotMatch(prompt, /다음 주제 하나만/);
   assert.match(prompt, /행동 유도 문구\(32자 이하\)로 마무리/);
 });
+
+test('a CTA with a brand name is spelled for the chosen language and not added twice', async (t) => {
+  const s = await setup(t);
+  const rules = await s.call(
+    '/api/personas/settings',
+    {
+      version: 0,
+      terms: [],
+      locales: [],
+      nouns: [{ official: '포스테디', wrong: [], languages: [{ language: '영어', official: 'Posteady' }] }],
+    },
+    'PUT',
+  );
+  assert.equal(rules.status, 200, JSON.stringify(rules.data));
+  s.setReply(() =>
+    JSON.stringify({ title: 'Plan', scenes: [{ text: 'Schedule posts', script: '' }, { text: 'Try 포스테디', script: '' }] }),
+  );
+  const res = await s.call(
+    '/api/videos/scenes/plan',
+    plan({ narration: false, required: [], cta: { enabled: true, text: 'Try 포스테디' } }),
+  );
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.deepEqual(
+    res.data.scenes.map((sc) => sc.text),
+    ['Schedule posts', 'Try Posteady'],
+  );
+  assert.match(s.prompts[0], /"Try Posteady"/);
+});

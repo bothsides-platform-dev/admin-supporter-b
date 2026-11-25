@@ -104,8 +104,9 @@ function brandRules(body, old) {
   const seen = [];
   for (const n of nouns)
     for (const wrong of n.wrong) {
-      if (officials.some((o) => sameName(o, wrong))) fail(400, '정식 표기를 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
-      if (seen.some((w) => sameName(w, wrong))) fail(400, '같은 틀리기 쉬운 표기를 두 번 넣을 수 없습니다: ' + wrong);
+      // Corrections are exact, so 'posteady' may be listed as a wrong spelling of 'Posteady'.
+      if (officials.includes(wrong)) fail(400, '정식 표기를 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
+      if (seen.includes(wrong)) fail(400, '같은 틀리기 쉬운 표기를 두 번 넣을 수 없습니다: ' + wrong);
       // Posteady keeps confusable names apart, so none of them may be replaced as a wrong spelling.
       if (confusables.some((g) => g.names.some((x) => sameName(x.name, wrong))))
         fail(400, '헷갈리기 쉬운 이름에 적은 이름은 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
