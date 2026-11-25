@@ -32,6 +32,7 @@ rtk proxy pnpm start
 | 카드뉴스 이미지·템플릿 | `AI_IMAGE_MODEL`로 장별 이미지를 생성하거나 선택한 참고 사진을 편집합니다. `AI_VISION_MODEL`은 참고 사진에서 템플릿을 추출합니다. 이미지와 비전의 주소·키는 각각 `AI_IMAGE_`, `AI_VISION_` 접두사의 `BASE_URL`과 `API_KEY`로 지정합니다. |
 | AI 하이라이트·전사 | 글쓰기 AI가 영상의 내장 자막이나 업로드한 SRT·VTT에서 후보를 고릅니다. 자막이 없는 영상의 음성 전사는 SRT 출력을 지원하는 `VIDEO_TRANSCRIPTION_MODEL`과 `VIDEO_TRANSCRIPTION_API_KEY`를 설정하세요. `VIDEO_TRANSCRIPTION_BASE_URL`로 주소를 지정할 수 있습니다. 동일 출처에서는 공통 AI 키를 사용할 수 있습니다. 숏폼 원본은 로컬 파일 또는 Google Drive에서 최대 3시간·10GB까지 읽습니다. |
 | 대본 영상 | **숏폼 편집 → 대본으로 영상 만들기**에서 장면 이미지와 문구, 길이와 내레이션을 편집합니다. **AI로 대본 기획**은 소재·링크·문서·게시물이나 프롬프트로 주제 후보를 찾고 장면별 대본을 만들며 `AI_API_KEY`와 `AI_MODEL`을 사용합니다. 내레이션을 넣으려면 TTS 설정도 필요합니다. TTS는 `VIDEO_TTS_MODEL`, `VIDEO_TTS_BASE_URL`, `VIDEO_TTS_API_KEY`를 사용합니다. 화면 문구 합성에는 `rsvg-convert`와 한글 글꼴이 필요합니다. 완성된 클립이나 장면 영상에서 **영상 내보내기**를 열어 SRT 또는 더우인·샤오홍슈·Bilibili용 영상·표지·게시 문구 ZIP을 받을 수 있습니다. |
+| 브랜드 규칙 | **페르소나 → 브랜드 규칙**에서 고유명사, 금칙어, 회사 사실, 헷갈리기 쉬운 이름, 필수 문구, 언어별 말투와 CTA를 정합니다. 별도 환경 변수 없이 워크스페이스마다 저장되며, 저장한 뒤 새로 만드는 AI 결과와 카드뉴스부터 적용됩니다. |
 | 경쟁사 지표 | Threads는 `COMPETITOR_THREADS=1`, Instagram은 `COMPETITOR_INSTAGRAM=1`을 설정하고 조회용 계정을 다시 연결합니다. 제공자 승인 범위에 따라 외부 프로필과 지표의 공개 범위가 다릅니다. |
 | 알림 | 개인·워크스페이스·계정별 수신 범위는 **알림 설정**에서 정합니다. 메일은 `RESEND_API_KEY`와 `NOTIFICATION_EMAIL_FROM`(기본 `AUTOMATION_EMAIL_FROM`), 브라우저 푸시는 VAPID 키 쌍 `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`와 연락처 URI `WEB_PUSH_SUBJECT`를 사용합니다. |
 | 소재 추출 | 웹 문서와 텍스트 파일을 지원합니다. PDF에는 MuPDF의 `mutool`, 이미지 OCR에는 Tesseract가 필요합니다. 한글 이미지에는 한국어 언어 데이터를 설치하고 `OCR_LANGUAGES=kor+eng`를 설정합니다. |

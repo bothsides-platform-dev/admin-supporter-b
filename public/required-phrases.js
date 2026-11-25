@@ -99,26 +99,32 @@ export function sceneProblems(scenes, phrases) {
     });
 }
 
-// Text drafts: cover goes first, closing, caption, every and any go at the end. The trailing run
-// of phrase paragraphs counts as the end, so running this again adds nothing.
+// Text drafts: cover phrases go first and the rest at the end. A leading or trailing run of
+// phrase paragraphs counts as the start or end, so running this again adds nothing.
 export function placeInText(text, phrases, language) {
-  let out = text.trim();
-  for (const p of phrases.filter((p) => p.at === 'cover'))
-    if (!variants(p).some((v) => out.startsWith(v))) out = phraseText(p, language) + '\n\n' + out;
-  const paragraphs = out.split(/\n\s*\n/u).map((x) => x.trim());
+  const paragraphs = text
+    .trim()
+    .split(/\n\s*\n/u)
+    .map((x) => x.trim())
+    .filter(Boolean);
   const isPhrase = (para) => phrases.some((p) => variants(p).includes(para));
-  let start = paragraphs.length;
-  while (start > 1 && isPhrase(paragraphs[start - 1])) start--;
-  const tail = paragraphs.slice(start),
-    body = paragraphs.slice(0, start).join('\n\n');
-  for (const p of phrases.filter((p) => p.at !== 'cover')) {
-    const present = ['closing', 'caption'].includes(p.at)
-      ? variants(p).some((v) => tail.includes(v) || body.endsWith(v))
-      : contains(out, p);
-    if (present) continue;
-    const added = phraseText(p, language);
-    out += '\n\n' + added;
-    tail.push(added);
+  let a = 0;
+  while (a < paragraphs.length - 1 && isPhrase(paragraphs[a])) a++;
+  let b = paragraphs.length;
+  while (b > a + 1 && isPhrase(paragraphs[b - 1])) b--;
+  const head = paragraphs.slice(0, a),
+    body = paragraphs.slice(a, b),
+    tail = paragraphs.slice(b),
+    joined = body.join('\n\n');
+  for (const p of phrases) {
+    const all = [...head, ...body, ...tail].join('\n\n');
+    const present =
+      p.at === 'cover'
+        ? variants(p).some((v) => head.includes(v) || joined.startsWith(v))
+        : ['closing', 'caption'].includes(p.at)
+          ? variants(p).some((v) => tail.includes(v) || joined.endsWith(v))
+          : contains(all, p);
+    if (!present) (p.at === 'cover' ? head : tail).push(phraseText(p, language));
   }
-  return out;
+  return [...head, ...body, ...tail].join('\n\n');
 }

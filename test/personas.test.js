@@ -335,3 +335,23 @@ test('name corrections leave links, email addresses, accounts and hashtags as wr
   const longer = nameFixes([{ official: 'Studio Pro', wrong: ['Studio'], languages: [] }]);
   assert.equal(correctText('Studio Pro, Studio', longer), 'Studio Pro, Studio Pro');
 });
+test('a remix gets the brand required phrases', async (t) => {
+  const { call, put } = setup(t);
+  await call('PUT', '/settings', {
+    version: 0,
+    locales: [],
+    terms: [],
+    phrases: [
+      { text: '(주)온에어', at: 'cover', languages: [] },
+      { text: '#온에어', at: 'caption', languages: [] },
+    ],
+  });
+  put('p', '상위 글', { likes: 8 });
+  const r = await call(
+    'POST',
+    '/remix',
+    { posts: [{ accountId: 'a', id: 'p' }], language: '한국어' },
+    { generate: async () => '합친 원고' },
+  );
+  assert.equal(r.content, '(주)온에어\n\n합친 원고\n\n#온에어');
+});

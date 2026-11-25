@@ -37,6 +37,7 @@ test('brand phrases are placed in new card news and confirmed before download an
               { text: '(주)온에어', at: 'cover', languages: [] },
               { text: '문의 1588-0000', at: 'closing', languages: [] },
               { text: '광고 포함', at: 'every', languages: [] },
+              { text: '#온에어', at: 'caption', languages: [] },
             ],
           },
         })
@@ -70,6 +71,13 @@ test('brand phrases are placed in new card news and confirmed before download an
     await page.getByRole('button', { name: 'PNG 묶음 ZIP' }).click();
     await dialog.getByRole('button', { name: '그래도 내려받기' }).click();
     expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+    await page.getByRole('button', { name: 'PDF' }).click();
+    await expect(dialog.getByRole('button', { name: '그래도 내려받기' })).toBeVisible();
+    await dialog.getByRole('button', { name: '돌아가서 고치기' }).click();
+    // Making a post asks the same question, and the caption phrase ends the post text.
+    await page.getByRole('button', { name: '게시물로 사용' }).click();
+    await dialog.getByRole('button', { name: '그래도 게시물 만들기' }).click();
+    await expect(page.getByLabel('공통 원고')).toHaveValue('첫 장\n\n#온에어');
 
     // Scene videos: an empty new edit is missing the cover and closing phrases.
     await page.goto(url + '/#videos');

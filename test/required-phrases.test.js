@@ -53,6 +53,13 @@ test('text drafts put cover phrases first and the rest at the end once', () => {
   assert.equal(out, 'OnAir Inc.\n\n본문입니다.\n\n문의 1588-0000\n\n광고\n\n공식 몰\n\n#온에어');
   assert.equal(placeInText(out, phrases, '영어'), out);
   assert.equal(placeInText('공식 몰 소식', [phrases[3]]), '공식 몰 소식');
+  // Empty text gets only the phrases, and two cover phrases keep their order on every run.
+  assert.equal(placeInText('', [phrases[4]]), '#온에어');
+  assert.equal(placeInText('', [phrases[0], phrases[1]]), '(주)온에어\n\n문의 1588-0000');
+  const covers = [phrases[0], { text: '공지', at: 'cover', languages: [] }];
+  const twice = placeInText('본문', covers);
+  assert.equal(twice, '(주)온에어\n\n공지\n\n본문');
+  assert.equal(placeInText(twice, covers), twice);
   assert.deepEqual(sceneProblems([{ text: '(주)온에어\n소개' }, { text: '문의 1588-0000 공식 몰' }], phrases), []);
 });
 
@@ -91,6 +98,27 @@ test('generated card news gets brand phrases and keeps its footer after saving',
   assert.equal(saved.status, 201, JSON.stringify(saved.data));
   assert.equal((await call('GET', '/' + saved.data.id)).data.design.footer, '광고');
   assert.equal((await call('POST', '', { ...draft, design: { ...draft.design, footer: '가'.repeat(201) } })).status, 400);
+});
+
+test('AI-planned card news gets the same placement as text mode', async (t) => {
+  const db = setup(t);
+  let response;
+  await handleCarousels({
+    db,
+    method: 'POST',
+    workspaceId: 'alpha',
+    pathname: '/api/carousels/generate',
+    body: { mode: 'ai', source: '소재' },
+    generate: async () =>
+      JSON.stringify({ title: '기획', slides: [{ heading: '표지', body: '소개' }, { heading: '끝', body: '정리' }] }),
+    send: (status, data) => (response = { status, data }),
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.data));
+  assert.deepEqual(
+    response.data.slides.map((s) => s.body),
+    ['소개\n(주)온에어', '정리\n문의 1588-0000\n공식 몰'],
+  );
+  assert.deepEqual(deckProblems(response.data, phrases), []);
 });
 
 test('AI drafts end with brand phrases and are checked for banned words after insertion', async (t) => {
