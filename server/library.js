@@ -15,6 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { fail, stringField, transaction } from './common.js';
 import { writingPreferences, checkExpressions, voiceSettings } from './personas.js';
+import { correctContent, nameFixes } from '../public/brand-rules.js';
 
 export function initLibrary(db) {
   db.exec(`
@@ -79,10 +80,16 @@ export async function generate(ctx, prompt) {
   if (!env.AI_API_KEY || !env.AI_MODEL)
     fail(503, 'AI_API_KEY와 AI_MODEL을 설정하면 AI 생성을 사용할 수 있습니다.');
   const { coupangDisclosure: _disclosure, ...brand } = brandFor(ctx.db, ctx.workspaceId);
-  const writing = writingPreferences(
-    ctx,
-    typeof ctx.body?.language === 'string' ? ctx.body.language : brand.language,
-  );
+  const language = typeof ctx.body?.language === 'string' ? ctx.body.language : brand.language;
+  const writing = writingPreferences(ctx, language);
+  const rules = [
+    writing.properNouns &&
+      'Write each proper noun exactly as its `official` spelling and never use its `wrongSpellings`.',
+    writing.confusableNames &&
+      'Each group in `confusableNames` lists different names; never substitute one name for another.',
+    writing.companyFacts &&
+      'When introducing the company, use only `companyFacts` and the source material; never invent achievements or figures.',
+  ].filter(Boolean);
   const response = await ctx.request(
     (env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '') + '/chat/completions',
     {
@@ -96,7 +103,8 @@ export async function generate(ctx, prompt) {
             role: 'system',
             content:
               'You are a marketing editor. Apply these workspace brand preferences to the requested output: ' +
-              JSON.stringify({ ...brand, ...writing }),
+              JSON.stringify({ ...brand, ...writing }) +
+              (rules.length ? '\n' + rules.join('\n') : ''),
           },
           { role: 'user', content: prompt },
         ],
@@ -106,7 +114,8 @@ export async function generate(ctx, prompt) {
   if (!response.ok) fail(502, `AI 서비스 요청을 완료할 수 없습니다 (HTTP ${response.status}).`);
   const content = (await response.json()).choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) fail(502, 'AI 서비스가 빈 결과를 반환했습니다.');
-  return content;
+  // Posteady replaces listed wrong spellings in AI results with the official spelling.
+  return correctContent(content, nameFixes(voiceSettings(ctx.db, ctx.workspaceId).nouns, language));
 }
 
 const safeMedia = new Map([

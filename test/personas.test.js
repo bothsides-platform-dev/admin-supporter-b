@@ -253,3 +253,69 @@ test('banned expression checks stay fast on long unbroken, tag-heavy or many-lin
     assert.ok(performance.now() - started < 1000, 'check took too long for ' + text.slice(0, 6));
   }
 });
+const rules = {
+  nouns: [
+    {
+      official: '포스테디',
+      wrong: ['포스티디', 'Posteddy'],
+      note: '회사명',
+      languages: [{ language: 'English', official: 'Posteady' }],
+    },
+    { official: 'Studio Pro', wrong: ['Studio'], note: '', languages: [] },
+  ],
+  confusables: [{ names: [{ name: '김민수', note: '대표' }, { name: '김민서', note: '디자이너' }] }],
+  company: { homepage: 'https://posteady.test', intro: '소셜 예약 도구' },
+};
+test('brand rules are validated, kept when omitted and kept apart from banned terms', async (t) => {
+  const { call } = setup(t);
+  const saved = await call('PUT', '/settings', { version: 0, locales: [], terms: ['최저가'], ...rules });
+  assert.equal(saved.version, 1);
+  assert.deepEqual(saved.nouns[0].wrong, ['포스티디', 'Posteddy']);
+  // Saving only the terms keeps the other rules.
+  const terms = await call('PUT', '/settings', { version: 1, locales: [], terms: [] });
+  assert.deepEqual(terms.nouns, saved.nouns);
+  assert.deepEqual(terms.company, rules.company);
+  const rejected = async (body, pattern) =>
+    assert.rejects(
+      () => call('PUT', '/settings', { version: 2, locales: [], terms: [], ...body }),
+      (e) => e.status === 400 && pattern.test(e.message),
+    );
+  await rejected({ nouns: [{ official: 'A', wrong: ['a'] }] }, /정식 표기를 틀리기 쉬운 표기로/);
+  await rejected({ nouns: [{ official: 'A', wrong: ['B'] }, { official: 'C', wrong: ['b'] }] }, /두 번/);
+  await rejected(
+    { nouns: [{ official: '김민수', wrong: ['김민서'] }], confusables: rules.confusables },
+    /헷갈리기 쉬운 이름에 적은 이름/,
+  );
+  await rejected({ confusables: [{ names: [{ name: '하나' }] }] }, /두 개 이상/);
+  await rejected({ company: { homepage: 'javascript:alert(1)', intro: '' } }, /http/);
+  assert.equal((await call('GET')).settings.version, 2);
+});
+
+test('AI results use official spellings and the prompt carries names and company facts', async (t) => {
+  const { call, base } = setup(t);
+  await call('PUT', '/settings', { version: 0, locales: [], terms: [], ...rules });
+  let outbound, content;
+  const ctx = {
+    ...base,
+    body: {},
+    request: async (_url, opts) => {
+      outbound = JSON.parse(opts.body);
+      return Response.json({ choices: [{ message: { content } }] });
+    },
+  };
+  content = '포스티디와 POSTEDDY, Studio Pro와 Studio를 소개합니다. 김민서 디자이너';
+  assert.equal(await generate(ctx, '소개'), '포스테디와 포스테디, Studio Pro와 Studio Pro를 소개합니다. 김민서 디자이너');
+  const system = outbound.messages[0].content;
+  assert.match(system, /"official":"포스테디"/);
+  assert.match(system, /never substitute one name for another/);
+  assert.match(system, /소셜 예약 도구/);
+  assert.match(system, /never invent achievements or figures/);
+  // JSON keys stay intact; only string values change, and the language spelling is used.
+  ctx.body = { language: 'english' };
+  content = '```json\n{"Studio":"포스테디 by Posteddy","list":["포스티디"]}\n```';
+  assert.deepEqual(JSON.parse(await generate(ctx, '소개')), {
+    Studio: 'Posteady by Posteady',
+    list: ['Posteady'],
+  });
+  assert.match(outbound.messages[0].content, /"official":"Posteady"/);
+});

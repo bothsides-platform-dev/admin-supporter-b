@@ -378,6 +378,16 @@ test(
     assert.match(result.error, /SRT/);
     assert.equal(calls.length, 0);
     env.VIDEO_TRANSCRIPTION_MODEL = 'whisper-1';
+    // Brand names are sent as a spelling hint, and a listed wrong spelling is corrected in subtitles.
+    db.prepare(
+      "INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES('studio','[]','[]',1,?)",
+    ).run(
+      JSON.stringify({
+        nouns: [{ official: '처음 발화', wrong: ['처음 말'], note: '', languages: [] }],
+        confusables: [{ names: [{ name: '마지막 말', note: '' }, { name: '마지막 날', note: '' }] }],
+        company: { homepage: '', intro: '' },
+      }),
+    );
     await route('/api/videos/analyses/' + id + '/retry', 'POST');
     await runVideoQueue(worker);
     result = (await route('/api/videos')).data.analyses.find((a) => a.id === id);
@@ -392,6 +402,11 @@ test(
         calls[0].body.includes(Buffer.from('audio.mp3')),
     );
     assert.ok(calls[0].body.length > 10000);
+    assert.match(calls[0].body.toString(), /name="prompt"\r\n\r\n처음 발화, 마지막 말, 마지막 날\r\n/);
+    const transcript = db.prepare('SELECT transcript FROM video_analyses WHERE id=?').get(id).transcript;
+    assert.match(transcript, /처음 발화/);
+    assert.doesNotMatch(transcript, /처음 말/);
+    assert.match(calls[1].body.toString(), /처음 발화/);
     const other = await route('/api/videos/analyses', 'POST', {
       sourceId: source,
       requestId: randomUUID(),

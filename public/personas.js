@@ -116,7 +116,7 @@ export async function renderPersonas(root, ctx) {
   };
   for (const [key, label] of [
     ['profiles', '페르소나'],
-    ['settings', '언어와 금칙어'],
+    ['settings', '브랜드 규칙'],
     ['remix', '베스트 콘텐츠 리믹스'],
   ]) {
     const control = button(
@@ -290,8 +290,91 @@ export async function renderPersonas(root, ctx) {
     };
     original.locales.forEach(addRow);
     const terms = area('terms', original.terms.join('\n'), 5, 24000);
+    // Proper nouns: official spelling, wrong spellings replaced in AI results, and per-language spellings.
+    const nouns = el('div', { className: 'stack' });
+    const lines = (value) =>
+      value
+        .split(/\r?\n/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    const addNoun = (noun) => {
+      const row = el(
+        'div',
+        { className: 'voice-locale' },
+        field('정식 표기', input('official', noun.official || '', 100)),
+        field('틀리기 쉬운 표기 (한 줄에 하나)', area('wrong', (noun.wrong || []).join('\n'), 2, 2100)),
+        field('설명', input('note', noun.note || '', 200)),
+        field(
+          '언어별 표기 (한 줄에 "언어: 표기")',
+          area('languages', (noun.languages || []).map((l) => l.language + ': ' + l.official).join('\n'), 2, 4000),
+        ),
+      );
+      row.dataset.noun = '';
+      row.append(button('고유명사 삭제', () => row.remove()));
+      nouns.append(row);
+    };
+    original.nouns.forEach(addNoun);
+    // Confusable names: each group lists different names that must not be swapped.
+    const groups = el('div', { className: 'stack' });
+    const addGroup = (group) => {
+      const row = el(
+        'div',
+        { className: 'voice-locale' },
+        field(
+          '이름 (한 줄에 "이름: 설명")',
+          area('names', (group.names || []).map((x) => (x.note ? x.name + ': ' + x.note : x.name)).join('\n'), 3, 3100),
+        ),
+      );
+      row.dataset.group = '';
+      row.append(button('묶음 삭제', () => row.remove()));
+      groups.append(row);
+    };
+    original.confusables.forEach(addGroup);
+    const homepage = input('homepage', original.company.homepage, 300);
+    homepage.type = 'url';
+    const intro = area('intro', original.company.intro, 4, 2000);
+    const pair = (line) => {
+      const at = line.indexOf(':');
+      return at < 0 ? [line, ''] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+    };
+    const rules = () => ({
+      nouns: [...nouns.children].map((row) => ({
+        official: row.querySelector('[name=official]').value.trim(),
+        wrong: lines(row.querySelector('[name=wrong]').value),
+        note: row.querySelector('[name=note]').value.trim(),
+        languages: lines(row.querySelector('[name=languages]').value).map((line) => {
+          const [language, official] = pair(line);
+          return { language, official };
+        }),
+      })),
+      confusables: [...groups.children].map((row) => ({
+        names: lines(row.querySelector('[name=names]').value).map((line) => {
+          const [name, note] = pair(line);
+          return { name, note };
+        }),
+      })),
+      company: { homepage: homepage.value.trim(), intro: intro.value.trim() },
+    });
     if (!canEdit) {
       content.append(
+        panel(
+          el('h2', {}, '고유명사'),
+          ...(original.nouns.length
+            ? original.nouns.map((n) =>
+                el('p', {}, n.official + (n.wrong.length ? ' · 틀리기 쉬운 표기 ' + n.wrong.join(', ') : '')),
+              )
+            : [muted('등록된 고유명사가 없습니다.')]),
+        ),
+        panel(
+          el('h2', {}, '헷갈리기 쉬운 이름'),
+          ...(original.confusables.length
+            ? original.confusables.map((g) => el('p', {}, g.names.map((x) => x.name).join(' ≠ ')))
+            : [muted('등록된 이름이 없습니다.')]),
+        ),
+        panel(
+          el('h2', {}, '회사 사실'),
+          el('p', {}, [original.company.homepage, original.company.intro].filter(Boolean).join(' · ') || '등록된 회사 사실이 없습니다.'),
+        ),
         panel(
           el('h2', {}, '언어별 작성 규칙'),
           ...original.locales.map((l) =>
@@ -307,10 +390,27 @@ export async function renderPersonas(root, ctx) {
     }
     content.append(
       panel(
-        el('h2', {}, '언어별 말투와 금칙어'),
+        el('h2', {}, '브랜드 규칙'),
+        muted('저장한 뒤 새로 만드는 AI 결과부터 적용합니다. 틀리기 쉬운 표기는 AI 결과와 음성 전사 자막에서 정식 표기로 바꿉니다.'),
         form(
           '규칙 저장',
-          [rows, button('언어 추가', () => addRow({})), field('금칙어 (한 줄에 한 표현)', terms)],
+          [
+            el('h3', {}, '고유명사'),
+            nouns,
+            button('고유명사 추가', () => addNoun({})),
+            el('h3', {}, '금칙어'),
+            field('금칙어 (한 줄에 한 표현)', terms),
+            el('h3', {}, '회사 사실'),
+            field('공식 홈페이지 주소', homepage),
+            field('회사 소개', intro),
+            el('h3', {}, '헷갈리기 쉬운 이름'),
+            muted('같은 묶음의 이름은 서로 바꿔 쓰지 않습니다. 이 이름들은 틀리기 쉬운 표기로 넣을 수 없습니다.'),
+            groups,
+            button('묶음 추가', () => addGroup({})),
+            el('h3', {}, '언어별 말투와 CTA'),
+            rows,
+            button('언어 추가', () => addRow({})),
+          ],
           async () => {
             const locales = [...rows.children].map((row) =>
               Object.fromEntries(
@@ -326,10 +426,11 @@ export async function renderPersonas(root, ctx) {
                   .split(/\r?\n/)
                   .map((s) => s.trim())
                   .filter(Boolean),
+                ...rules(),
               },
             });
             await refresh();
-            ctx.notify('언어별 규칙과 금칙어를 저장했습니다.');
+            ctx.notify('브랜드 규칙을 저장했습니다.');
           },
         ),
       ),

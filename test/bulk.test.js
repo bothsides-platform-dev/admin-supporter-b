@@ -183,7 +183,7 @@ test('a bulk first comment becomes a reply on Threads and a post comment on Link
 
 test('bulk rows report banned expressions in their status without blocking the schedule', async (t) => {
   const { call, db } = setup(t);
-  db.prepare('INSERT INTO voice_settings VALUES(?,?,?,1)').run('a', '[]', JSON.stringify(['최저가', 'free']));
+  db.prepare('INSERT INTO voice_settings(workspace_id,locales,terms,version) VALUES(?,?,?,1)').run('a', '[]', JSON.stringify(['최저가', 'free']));
   const later = new Date(Date.now() + 3 * 86400000).toISOString();
   const data = {
     timeZone: 'Asia/Seoul',

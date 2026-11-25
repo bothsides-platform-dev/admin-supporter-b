@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fail, stringField, transaction } from './common.js';
 import { findExpressions } from '../public/expressions.js';
+import { officialFor, sameName } from '../public/brand-rules.js';
 
 const fields = ['name', 'voice', 'hook', 'structure', 'cta'];
 const normalize = (s) => s.trim().normalize('NFC').toLocaleLowerCase();
@@ -17,7 +18,11 @@ export function initPersonas(db) {
     workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
     locales TEXT NOT NULL,terms TEXT NOT NULL,version INTEGER NOT NULL
   );`);
+  // Proper nouns, confusable names and company facts, saved with the same version as the terms.
+  if (!db.prepare('PRAGMA table_info(voice_settings)').all().some((c) => c.name === 'rules'))
+    db.exec("ALTER TABLE voice_settings ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'");
 }
+const emptyRules = () => ({ nouns: [], confusables: [], company: { homepage: '', intro: '' } });
 const getPersona = (db, ws, id) =>
   db
     .prepare(
@@ -36,8 +41,14 @@ function profile(db, ws, id) {
 export function voiceSettings(db, ws) {
   const row = db.prepare('SELECT * FROM voice_settings WHERE workspace_id=?').get(ws);
   return row
-    ? { locales: JSON.parse(row.locales), terms: JSON.parse(row.terms), version: row.version }
-    : { locales: [], terms: [], version: 0 };
+    ? {
+        locales: JSON.parse(row.locales),
+        terms: JSON.parse(row.terms),
+        ...emptyRules(),
+        ...JSON.parse(row.rules ?? '{}'),
+        version: row.version,
+      }
+    : { locales: [], terms: [], ...emptyRules(), version: 0 };
 }
 export function writingPreferences(ctx, language) {
   const settings = voiceSettings(ctx.db, ctx.workspaceId),
@@ -45,11 +56,62 @@ export function writingPreferences(ctx, language) {
   const persona = id ? getPersona(ctx.db, ctx.workspaceId, stringField(id, '페르소나', 128)) : null;
   if (id && !persona) fail(404, '선택한 페르소나를 찾을 수 없습니다.');
   const locale = settings.locales.find((item) => normalize(item.language) === normalize(language || ''));
+  const { homepage, intro } = settings.company;
   return {
     forbiddenExpressions: settings.terms,
     ...(persona ? { persona: Object.fromEntries(fields.map((k) => [k, persona[k]])) } : {}),
     ...(locale ? { localization: locale } : {}),
+    ...(settings.nouns.length && {
+      properNouns: settings.nouns.map((n) => ({
+        official: officialFor(n, language),
+        wrongSpellings: n.wrong,
+        ...(n.note && { note: n.note }),
+      })),
+    }),
+    ...(settings.confusables.length && { confusableNames: settings.confusables }),
+    ...((homepage || intro) && { companyFacts: { homepage, intro } }),
   };
+}
+function brandRules(body, old) {
+  const list = (value, label, max) => {
+    if (!Array.isArray(value) || value.length > max) fail(400, label + ' 개수를 확인하세요. 최대 ' + max + '개입니다.');
+    return value;
+  };
+  const nouns = (body.nouns === undefined ? old.nouns : list(body.nouns, '고유명사', 100)).map((n) => ({
+    official: stringField(n?.official, '정식 표기', 100),
+    wrong: [...new Set(list(n?.wrong ?? [], '틀리기 쉬운 표기', 20).map((w) => stringField(w, '틀리기 쉬운 표기', 100)))],
+    note: optional(n?.note, '고유명사 설명', 200),
+    languages: list(n?.languages ?? [], '언어별 표기', 20).map((l) => ({
+      language: stringField(l?.language, '언어', 80),
+      official: stringField(l?.official, '언어별 표기', 100),
+    })),
+  }));
+  const confusables = (
+    body.confusables === undefined ? old.confusables : list(body.confusables, '헷갈리기 쉬운 이름 묶음', 50)
+  ).map((group) => {
+    const names = list(group?.names ?? [], '헷갈리기 쉬운 이름', 10).map((x) => ({
+      name: stringField(x?.name, '헷갈리기 쉬운 이름', 100),
+      note: optional(x?.note, '이름 설명', 200),
+    }));
+    if (names.length < 2) fail(400, '헷갈리기 쉬운 이름은 묶음마다 두 개 이상 적어 주세요.');
+    return { names };
+  });
+  const company = body.company === undefined ? old.company : body.company;
+  if (!company || typeof company !== 'object') fail(400, '회사 사실을 확인하세요.');
+  const homepage = optional(company.homepage, '공식 홈페이지 주소', 300);
+  if (homepage && !/^https?:\/\/[^\s]+$/u.test(homepage)) fail(400, '공식 홈페이지 주소는 http 또는 https로 시작해야 합니다.');
+  const officials = nouns.flatMap((n) => [n.official, ...n.languages.map((l) => l.official)]);
+  const seen = [];
+  for (const n of nouns)
+    for (const wrong of n.wrong) {
+      if (officials.some((o) => sameName(o, wrong))) fail(400, '정식 표기를 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
+      if (seen.some((w) => sameName(w, wrong))) fail(400, '같은 틀리기 쉬운 표기를 두 번 넣을 수 없습니다: ' + wrong);
+      // Posteady keeps confusable names apart, so none of them may be replaced as a wrong spelling.
+      if (confusables.some((g) => g.names.some((x) => sameName(x.name, wrong))))
+        fail(400, '헷갈리기 쉬운 이름에 적은 이름은 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
+      seen.push(wrong);
+    }
+  return { nouns, confusables, company: { homepage, intro: optional(company.intro, '회사 소개', 2000) } };
 }
 function values(input) {
   return {
@@ -87,11 +149,12 @@ function updateSettings(ctx) {
   return transaction(db, () => {
     const old = voiceSettings(db, workspaceId);
     if (old.version !== body.version) fail(409, '규칙이 변경되었습니다. 최신 내용을 다시 열어 주세요.');
+    const rules = brandRules(body, old);
     db.prepare(
-      `INSERT INTO voice_settings VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET
-      locales=excluded.locales,terms=excluded.terms,version=excluded.version`,
-    ).run(workspaceId, JSON.stringify(locales), JSON.stringify(terms), old.version + 1);
-    return { locales, terms, version: old.version + 1 };
+      `INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES(?,?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET
+      locales=excluded.locales,terms=excluded.terms,version=excluded.version,rules=excluded.rules`,
+    ).run(workspaceId, JSON.stringify(locales), JSON.stringify(terms), old.version + 1, JSON.stringify(rules));
+    return { locales, terms, ...rules, version: old.version + 1 };
   });
 }
 export function checkExpressions(terms, sections) {

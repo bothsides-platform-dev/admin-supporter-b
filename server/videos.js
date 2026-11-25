@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { fail, stringField, transaction } from './common.js';
 import { voiceSettings } from './personas.js';
 import { excerpt, findExpressions } from '../public/expressions.js';
+import { correctText, nameFixes } from '../public/brand-rules.js';
 import { generate } from './library.js';
 import { probeVideo, supportedVideoSource as supported } from './video-probe.js';
 export { probeVideo } from './video-probe.js';
@@ -319,7 +320,7 @@ function queueAnalysis(ctx) {
   return rememberVideo(ctx,'analysis',id);
 }
 
-async function transcribeAudio(ctx, path, start, end, config) {
+async function transcribeAudio(ctx, path, start, end, config, names) {
   const { stdout } = await execute(
     'ffmpeg',
     [
@@ -358,6 +359,8 @@ async function transcribeAudio(ctx, path, start, end, config) {
   form.set('file', new Blob([stdout], { type: 'audio/mpeg' }), 'audio.mp3');
   form.set('model', config.model);
   form.set('response_format', 'srt');
+  // Brand names help the model spell them; listed wrong spellings are still corrected below.
+  if (names.hint) form.set('prompt', names.hint);
   const response = await ctx.request(config.base + '/audio/transcriptions', {
     method: 'POST',
     redirect: 'error',
@@ -379,6 +382,7 @@ async function transcribeAudio(ctx, path, start, end, config) {
   }
   return windowCues(readCues(Buffer.concat(chunks).toString('utf8')), 0, end - start).map((c) => ({
     ...c,
+    text: correctText(c.text, names.fix),
     lo: c.lo + Math.round(start * 1000),
     hi: c.hi + Math.round(start * 1000),
   }));
@@ -412,10 +416,22 @@ async function analyze(ctx, job, attempt) {
         '원본 시간 기준 SRT·VTT 파일을 추가하거나, 음성이 있는 영상에 시간 자막 전사 모델을 설정하세요.',
       );
     let cues = readCues(transcript);
+    const rules = voiceSettings(db, job.workspace_id);
+    const names = {
+      fix: nameFixes(rules.nouns),
+      hint: [
+        ...new Set([
+          ...rules.nouns.map((n) => n.official),
+          ...rules.confusables.flatMap((g) => g.names.map((x) => x.name)),
+        ]),
+      ]
+        .join(', ')
+        .slice(0, 800),
+    };
     for (let start = job.transcribed_until; start < info.duration; start += 600) {
       const end = Math.min(info.duration, start + 600);
       ctx.videoSignal?.throwIfAborted();
-      cues.push(...(await transcribeAudio(ctx, path, start, end, config)));
+      cues.push(...(await transcribeAudio(ctx, path, start, end, config, names)));
       transcript = toSrt(cues);
       if (cues.length > 4000 || transcript.length > 200000)
         fail(422, '분석 가능한 자막은 최대 4,000구간·20만 자입니다.');
