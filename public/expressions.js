@@ -1,7 +1,10 @@
 // Banned-expression matching shared by the server check and the composer.
 // Posteady ignores case, finds a term written without its spaces, and skips
 // addresses, email addresses, @accounts and #hashtags.
-const skipped = /https?:\/\/\S+|www\.\S+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|[@#][\p{L}\p{N}_.]+/gu;
+// The email local part starts only at a run boundary and is capped, so a long run of letters is
+// scanned once instead of once from every position.
+const skipped =
+  /https?:\/\/\S+|www\.\S+|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|[@#][\p{L}\p{N}_.]+/gu;
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function pattern(term) {
@@ -20,16 +23,24 @@ export function findExpressions(terms, sections) {
     for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1);
     for (const [term, re] of patterns) {
       re.lastIndex = 0;
-      let retained = 0;
+      let retained = 0,
+        skip = 0;
       for (const m of text.matchAll(re)) {
         const start = m.index,
           end = start + m[0].length;
-        if (!m[0] || ignore.some(([a, b]) => start < b && end > a)) continue;
+        // Matches and skipped ranges are both in order, so one pointer walks the ranges.
+        while (skip < ignore.length && ignore[skip][1] <= start) skip++;
+        if (!m[0] || (skip < ignore.length && ignore[skip][0] < end)) continue;
         total++;
         if (retained++ >= 500) continue;
-        let line = starts.length - 1;
-        while (starts[line] > start) line--;
-        matches.push({ section, label, term, text: m[0], start, end, line: line + 1, column: start - starts[line] + 1 });
+        let lo = 0,
+          hi = starts.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >> 1;
+          if (starts[mid] <= start) lo = mid;
+          else hi = mid;
+        }
+        matches.push({ section, label, term, text: m[0], start, end, line: lo + 1, column: start - starts[lo] + 1 });
       }
     }
   }

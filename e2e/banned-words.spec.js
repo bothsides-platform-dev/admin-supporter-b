@@ -36,6 +36,9 @@ test('banned expressions warn the writer and the approver but do not block publi
     app.db
       .prepare('INSERT INTO social_accounts VALUES(?,?,?,?,?,?)')
       .run('th', ws, 'threads', '991', '매장', seal({ access: 'fixture' }, await readFile(join(dataDir, 'credential.key'))));
+    app.db
+      .prepare('INSERT INTO social_accounts VALUES(?,?,?,?,?,?)')
+      .run('yt', ws, 'youtube', 'UC1', '채널', seal({ access: 'fixture' }, await readFile(join(dataDir, 'credential.key'))));
     const headers = { 'x-workspace-id': ws };
     expect(
       (
@@ -84,6 +87,22 @@ test('banned expressions warn the writer and the approver but do not block publi
     await review.goto(url + '/#approvals');
     await review.getByLabel('워크스페이스 선택').selectOption(ws);
     await expect(review.locator('.approval-banned')).toHaveText('금칙어 2곳 · 원고 "업계1위", 2번째 글 "최저가"');
+
+    // Per-channel text, a YouTube title and a first comment are checked too.
+    await page.goto(url + '/#studio');
+    await page.getByRole('button', { name: 'YouTube · 채널', exact: true }).click();
+    await page.getByLabel('공통 원고').fill('새 영상');
+    await expect(warning).toBeHidden();
+    await page.getByLabel('이 채널의 원고를 따로 작성').check();
+    await page.getByLabel('YouTube 원고').fill('업계 1위 리뷰');
+    await page.getByLabel('동영상 제목').fill('최저가 비교');
+    await page.getByLabel('YouTube 첫 댓글').fill('오늘 최저가 링크');
+    await expect(warning).toContainText('금칙어 3곳');
+    await expect(warning).toContainText('YouTube · 채널 원고 · 업계 1위 — 업계 1위 리뷰');
+    await expect(warning).toContainText('YouTube · 채널 첫 댓글 · 최저가 — 오늘 최저가 링크');
+    await expect(warning).toContainText('YouTube · 채널 제목 · 최저가 — 최저가 비교');
+    await page.getByLabel('동영상 제목').fill('가격 비교');
+    await expect(warning).toContainText('금칙어 2곳');
   } finally {
     await coworker.close();
     app.server.closeAllConnections();

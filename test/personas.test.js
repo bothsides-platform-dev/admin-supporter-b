@@ -246,3 +246,10 @@ test('remix ranks only eligible workspace posts, keeps a missing rate distinct f
     (e) => e.status === 404,
   );
 });
+test('banned expression checks stay fast on long unbroken, tag-heavy or many-line text', () => {
+  for (const text of ['a'.repeat(100000), '#a x '.repeat(20000), 'x\n'.repeat(50000)]) {
+    const started = performance.now();
+    checkExpressions(['x'], [{ text }]);
+    assert.ok(performance.now() - started < 1000, 'check took too long for ' + text.slice(0, 6));
+  }
+});
