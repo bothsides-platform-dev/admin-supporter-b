@@ -3,6 +3,7 @@ import {approvedExport} from './creative-check.js';
 import {editionControls} from './creative-editions.js';
 import { openVideoExports } from './video-exports.js';
 import { mountPlanner } from './video-planner.js';
+import { bannedTerms, checkSections, paintBanned, selectText } from './banned-panel.js';
 const escapeHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -30,6 +31,7 @@ export async function renderSceneEditor(
     <h2>대본으로 영상 만들기</h2><label>저장한 편집본<select data-project></select></label>
     <div data-editions></div><button type="button" data-new>새 편집본</button></section>
     <div data-planner></div>
+    <div class="banned-box" data-banned role="status" hidden></div>
     <div class="vs-editor"><section class="vs-controls"><label>영상 제목<input data-title maxlength="120"></label>
       <details data-script-panel><summary>대본에서 장면 나누기</summary>
         <label>전체 대본<textarea data-script rows="5" placeholder="빈 줄로 장면을 구분하세요."></textarea></label>
@@ -52,6 +54,30 @@ export async function renderSceneEditor(
     <p data-status role="status"></p><section class="vs-results"><h2>내보낸 장면 영상</h2><div data-jobs></div></section></div>`;
   const find = (s) => root.querySelector(s),
     all = (s) => [...root.querySelectorAll(s)];
+  const terms = readonly ? [] : await bannedTerms(api);
+  // Each warning line opens the scene and selects the text, as in Posteady's script review.
+  function showBanned() {
+    if (readonly) return;
+    const at = (i, selector) => (match) => {
+      if (i !== null) {
+        index = i;
+        edit();
+      }
+      selectText(find(selector), match);
+    };
+    const sections = [
+      { label: '영상 제목', text: draft.title, jump: at(null, '[data-title]') },
+      ...draft.scenes.flatMap((scene, i) => [
+        { label: '장면 ' + (i + 1) + ' 화면 문구', text: scene.text, jump: at(i, '[data-field=text]') },
+        { label: '장면 ' + (i + 1) + ' 내레이션', text: scene.script, jump: at(i, '[data-field=script]') },
+      ]),
+    ];
+    paintBanned(
+      find('[data-banned]'),
+      checkSections(terms, sections),
+      '줄을 누르면 해당 장면으로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.',
+    );
+  }
   let data = { images: [], projects: [], jobs: [], voices: [] },
     draft,
     index = 0,
@@ -83,6 +109,7 @@ export async function renderSceneEditor(
   }
   function changed() {
     showCost();
+    showBanned();
     dirty = true;
     renderRequest = crypto.randomUUID();
     find('[data-status]').textContent = '저장할 변경 사항이 있습니다.';
@@ -133,6 +160,7 @@ export async function renderSceneEditor(
   }
   function edit() {
     showCost();
+    showBanned();
     const editions=find('[data-editions]');editions.replaceChildren();
     editionControls(editions,{api,kind:'scenes',id:draft.id,readonly,save:async()=>{if(dirty)await save();return draft;},open:async(id)=>{await refresh();await open(id);},notify:m=>{find('[data-status]').textContent=m}});
     find('[data-project]').value = draft.id || '';
@@ -422,10 +450,9 @@ export async function renderSceneEditor(
         draft = { title: plan.title, voice: plan.narration ? voice : 'none', scenes: plan.scenes };
         changed();
         edit();
+        // Banned expressions in the plan appear in the shared warning above the editor.
         find('[data-status]').textContent =
-          plan.scenes.length +
-          '개 장면으로 대본을 만들었습니다. 문장·순서·사진을 고친 뒤 편집본을 저장하세요.' +
-          (plan.total ? ' 금칙어 ' + plan.total + '건: ' + [...new Set(plan.matches.map((m) => m.label + ' "' + m.term + '"'))].join(', ') : '');
+          plan.scenes.length + '개 장면으로 대본을 만들었습니다. 문장·순서·사진을 고친 뒤 편집본을 저장하세요.';
       },
     });
   }

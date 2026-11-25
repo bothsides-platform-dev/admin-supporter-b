@@ -436,3 +436,35 @@ label.field,
 .feed-table-scroll { overflow-x: auto; }
 .feed-table { width: 100%; border-collapse: collapse; }
 .feed-table th, .feed-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4df; }
+/* Banned-expression warnings shared by the composer and the card, scene and clip editors. */
+.banned-box {
+  padding: 0.75rem 1rem;
+  border: 1px solid #e2c58b;
+  background: #fff8e8;
+  color: #5b4310;
+  border-radius: 0.6rem;
+  margin-bottom: 0.85rem;
+  display: grid;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.banned-box[hidden] {
+  display: none;
+}
+.banned-box ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.2rem;
+}
+.banned-box li button {
+  all: unset;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.banned-box li button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

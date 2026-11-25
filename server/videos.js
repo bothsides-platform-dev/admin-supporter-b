@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { fail, stringField, transaction } from './common.js';
+import { voiceSettings } from './personas.js';
+import { excerpt, findExpressions } from '../public/expressions.js';
 import { generate } from './library.js';
 import { probeVideo, supportedVideoSource as supported } from './video-probe.js';
 export { probeVideo } from './video-probe.js';
@@ -119,6 +121,45 @@ export function clipSubtitles(input, start, end) {
   if (input?.trim() && !clipped)
     fail(400, '선택한 구간에 표시할 자막이 없습니다. 자막 시간 기준을 확인하세요.');
   return clipped;
+}
+
+// Banned expressions in the clip name and the subtitles shown in the chosen window.
+// Cue times are clip-relative seconds, so the editor can seek the preview to each one.
+function clipCheck(ctx) {
+  const { body, db, workspaceId } = ctx;
+  const terms = voiceSettings(db, workspaceId).terms;
+  const title = stringField(body.title ?? '', '클립 이름', 120, false);
+  const { start, end } = body;
+  let cues = [];
+  if (terms.length && Number.isFinite(start) && Number.isFinite(end) && end > start) {
+    if (body.analysisId) {
+      const row = db
+        .prepare("SELECT transcript FROM video_analyses WHERE id=? AND workspace_id=? AND status='done'")
+        .get(stringField(body.analysisId, '분석 결과', 100), workspaceId);
+      if (row) cues = windowCues(readCues(row.transcript), start, end);
+    } else if (body.subtitles)
+      cues =
+        body.subtitleTime === 'clip'
+          ? windowCues(readCues(body.subtitles), 0, end - start)
+          : windowCues(readCues(body.subtitles), start, end);
+  }
+  const clock = (ms) => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+  const sections = [
+    { label: '클립 이름', text: title, at: null },
+    ...cues.map((c) => ({ label: '자막 ' + clock(c.lo), text: c.text, at: c.lo / 1000 })),
+  ];
+  const report = findExpressions(terms, sections);
+  return {
+    total: report.total,
+    items: report.matches.map((m) => ({
+      label: m.label,
+      term: m.term,
+      excerpt: excerpt(sections[m.section].text, m),
+      at: sections[m.section].at,
+      start: m.start,
+      end: m.end,
+    })),
+  };
 }
 
 function sourceFor(db, workspace, id) {
@@ -858,6 +899,10 @@ export async function handleVideos(ctx) {
       return toSrt(cues);
     };
     await sendVideoExport(ctx, { job, path, getCaptions, authorize,subtitlesOnly: Boolean(download[2]) });
+    return true;
+  }
+  if (pathname === '/api/videos/clip-check' && method === 'POST') {
+    send(200, clipCheck(ctx));
     return true;
   }
   if(pathname==='/api/videos/quote' && method==='POST'){

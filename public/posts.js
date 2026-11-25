@@ -1,5 +1,6 @@
 import { affiliateTarget, coupangModes, disclosedTarget, hasCoupangLink } from './coupang.js';
-import { excerpt, findExpressions } from './expressions.js';
+import { findExpressions } from './expressions.js';
+import { checkSections, paintBanned } from './banned-panel.js';
 import {
   channels,
   characterCount,
@@ -399,7 +400,7 @@ async function editor(page, ctx, original, options = {}) {
   const columns = element('div', 'post-columns');
   columns.append(left, preview);
   // Banned expressions only warn, as in Posteady: scheduling and publishing stay available.
-  const bannedBox = element('div', 'post-banned');
+  const bannedBox = element('div', 'post-banned banned-box');
   bannedBox.setAttribute('role', 'status');
   bannedBox.hidden = true;
   page.append(heading, errorBox, bannedBox, columns);
@@ -509,7 +510,7 @@ async function editor(page, ctx, original, options = {}) {
   if (!editable || template) timing.hidden = true;
   const repeating = repetitionControls(timing, scheduleTime, working);
   let counter, issue;
-  function bannedReport() {
+  function bannedSections() {
     const sections = [{ label: '공통 원고', text: shared.value }];
     for (const t of working.targets) {
       const account = accounts.find((a) => a.id === t.accountId);
@@ -520,25 +521,11 @@ async function editor(page, ctx, original, options = {}) {
       if (t.options?.firstComment) sections.push({ label: name + ' 첫 댓글', text: t.options.firstComment });
       if (t.channel === 'youtube' && t.options?.title) sections.push({ label: name + ' 제목', text: t.options.title });
     }
-    return { sections, ...findExpressions(terms, sections) };
+    return sections;
   }
   function showBanned() {
-    const report = bannedReport();
-    bannedBox.hidden = !editable || !report.total;
-    if (bannedBox.hidden) return report;
-    const list = element('ul');
-    for (const m of report.matches.slice(0, 10))
-      list.append(element('li', '', m.label + ' · ' + m.term + ' — ' + excerpt(report.sections[m.section].text, m)));
-    bannedBox.replaceChildren(
-      element('strong', '', '금칙어 ' + report.total + '곳'),
-      list,
-      element(
-        'small',
-        '',
-        (report.total > 10 ? '먼저 나온 10곳을 표시했습니다. ' : '') + '금칙어가 있어도 예약과 게시는 막지 않습니다.',
-      ),
-    );
-    return report;
+    if (!editable) return;
+    paintBanned(bannedBox, checkSections(terms, bannedSections()), '금칙어가 있어도 예약과 게시는 막지 않습니다.');
   }
   function refreshPreview() {
     showBanned();
@@ -1105,7 +1092,7 @@ async function editor(page, ctx, original, options = {}) {
             ? working.scheduledAt
             : date.toISOString();
       } else if (action === 'publish') body.publishNow = true;
-      const banned = status === 'scheduled' ? bannedReport().total : 0;
+      const banned = status === 'scheduled' ? findExpressions(terms, bannedSections()).total : 0;
       if (
         banned &&
         !window.confirm(

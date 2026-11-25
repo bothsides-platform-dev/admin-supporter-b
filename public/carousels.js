@@ -2,6 +2,7 @@ import { approvedExport, reviewStates } from './creative-check.js';
 import { editionControls } from './creative-editions.js';
 import { mountCarouselAi } from './carousel-ai.js';
 import { stockPicker, photoCredit } from './stock.js';
+import { bannedTerms, checkSections, paintBanned, selectText } from './banned-panel.js';
 
 const dimensions = { square: 1080, portrait: 1350, tall: 1440, story: 1920 };
 const designDefaults = {
@@ -417,6 +418,7 @@ export async function renderCarousels(
 ) {
   const readOnly = workspace?.role === 'client';
   const reviews = (await api('/api/creative-reviews')).enabled;
+  const terms = readOnly ? [] : await bannedTerms(api);
   let deck,
     selected = 0,
     dirty = false,
@@ -608,6 +610,7 @@ export async function renderCarousels(
       <div class="ce-actions"><span class="ce-hint" data-status aria-live="polite">${dirty ? '저장할 변경 사항' : '저장됨'}</span>
         <button data-action="compose">게시물로 사용</button><button data-action="zip">PNG 묶음 ZIP</button><button data-action="pdf">PDF</button><button class="ce-main" data-action="save">저장</button></div></header>
       <p data-errors role="alert"></p>
+      <div class="banned-box" data-banned role="status" hidden></div>
       ${exportControls()}
       <label class="ce-title">카드뉴스 이름<input data-key="title" maxlength="120" value="${escapeHtml(deck.title)}" placeholder="카드뉴스 이름 입력"></label>
       <div class="ce-layout"><section class="ce-preview-panel">
@@ -708,7 +711,30 @@ export async function renderCarousels(
     });
     audioFile = undefined;
     void refreshPreview();
+    showBanned();
   };
+  // Each warning line opens the card and selects the text, as Posteady's card editor does.
+  function showBanned() {
+    const box = $('[data-banned]');
+    if (!box || !deck) return;
+    const at = (index, selector) => (match) => {
+      if (index !== null && index !== selected) {
+        selected = index;
+        structure();
+      }
+      selectText($(selector), match);
+    };
+    // Posteady checks the text on each card. The export copy starts as a copy of the cards, so
+    // checking it too would report every word twice.
+    const sections = [
+      ...deck.slides.flatMap((slide, i) => [
+        { label: i + 1 + '장 제목', text: slide.heading, jump: at(i, '[data-key="heading"]') },
+        { label: i + 1 + '장 본문', text: slide.body, jump: at(i, '[data-key="body"]') },
+      ]),
+      { label: '브랜드 이름', text: deck.design.brand ?? '', jump: at(null, '[data-design="brand"]') },
+    ];
+    paintBanned(box, checkSections(terms, sections), '줄을 누르면 해당 글로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.');
+  }
   const edit = (record, changed) => {
     selected = 0;
     deck = record;
@@ -732,6 +758,7 @@ export async function renderCarousels(
     else if (design) deck.design[design] = target.value;
     else return;
     setDirty();
+    showBanned();
     if (key !== 'title') void refreshPreview();
   };
   const run = async (action) => {

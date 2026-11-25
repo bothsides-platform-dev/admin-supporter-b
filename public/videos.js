@@ -1,6 +1,7 @@
 import {costLabel,acceptVideoCost} from './video-costs.js';
 import {approvedExport} from './creative-check.js';
 import { openVideoExports } from './video-exports.js';
+import { bannedTerms, paintBanned, selectText } from './banned-panel.js';
 const labels = { queued: '대기 중', running: '렌더링 중', done: '완료', failed: '실패',cancelled:'취소' };
 const escapeHtml = (value) =>
   String(value ?? '').replace(
@@ -56,6 +57,7 @@ export async function renderVideos(root, ctx) {
         </details>
         <label class="vc-check"><input type="checkbox" name="removeSilence">무음 구간 제거</label>
         <p>0.55초 이상 이어지는 조용한 구간을 잘라냅니다. 영상과 자막도 함께 당겨집니다.</p>
+        <div class="banned-box" data-banned role="status" hidden></div>
         <p data-length>최대 3분까지 내보낼 수 있습니다.</p>
         <button type="submit" class="vc-primary">MP4 만들기</button>
         <p data-message role="status"></p>
@@ -94,6 +96,53 @@ export async function renderVideos(root, ctx) {
     timer,
     requestId = crypto.randomUUID(),
     busy = false;
+  // The clip name and the subtitles inside the chosen window are checked as the clip changes.
+  const terms = workspace?.role === 'client' ? [] : await bannedTerms(api);
+  let checkTimer,
+    checkVersion = 0;
+  function checkClip() {
+    clearTimeout(checkTimer);
+    const version = ++checkVersion;
+    if (!terms.length) return;
+    checkTimer = setTimeout(async () => {
+      const file = fields.subtitles.files[0];
+      try {
+        const result = await api('/api/videos/clip-check', {
+          method: 'POST',
+          body: {
+            title: fields.title.value,
+            start: fields.start.valueAsNumber,
+            end: fields.end.valueAsNumber,
+            subtitleTime: fields.subtitleTime.value,
+            subtitles: !appliedAnalysis && file && file.size <= 200000 ? await file.text() : '',
+            analysisId: appliedAnalysis && fields.useAnalysisCaptions.checked ? appliedAnalysis : undefined,
+          },
+        });
+        if (version !== checkVersion || !root.isConnected) return;
+        paintBanned(
+          find('[data-banned]'),
+          {
+            total: result.total,
+            items: result.items.map((item) => ({
+              ...item,
+              jump:
+                item.at === null
+                  ? () => selectText(fields.title, item)
+                  : () => {
+                      if (video.readyState) video.currentTime = fields.start.valueAsNumber + item.at;
+                      video.focus();
+                    },
+            })),
+          },
+          '자막 줄을 누르면 미리보기가 그 위치로 이동합니다. 금칙어가 있어도 클립은 만들 수 있습니다.',
+        );
+      } catch {
+        // Invalid subtitles are reported when the clip is submitted.
+      }
+    }, 300);
+  }
+  form.addEventListener('input', checkClip);
+  form.addEventListener('change', checkClip);
   if (workspace?.role === 'client') {
     fields.upload.closest('label').hidden = true;
     find('.vc-options').hidden = true;
@@ -344,6 +393,7 @@ export async function renderVideos(root, ctx) {
     if (video.readyState) video.currentTime = c.start;
     requestId = crypto.randomUUID();
     durationText();
+    checkClip();
     fields.title.focus();
     analysisMessage.textContent = '클립 설정에서 제목과 구간을 조정한 뒤 MP4를 만드세요.';
   });
