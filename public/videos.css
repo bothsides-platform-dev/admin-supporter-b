@@ -354,7 +354,7 @@
   display: grid;
   gap: 0.6rem;
 }
-.vp-import[hidden] {
+.vs-plan [hidden] {
   display: none;
 }
 .vs-workspace label.vc-check {

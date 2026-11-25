@@ -9,7 +9,7 @@ const options = (entries) =>
   entries.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
 
 // Posteady's reels flow: material → language and topic → type, narration, CTA, phrases → script review.
-export function mountPlanner(root, { api, source, canNarrate, managed, posts, media, run, apply, status }) {
+export function mountPlanner(root, { api, source, canNarrate, managed, posts, media, run, apply, discard, status }) {
   root.innerHTML = `<details class="vs-plan" data-plan-panel><summary>AI로 대본 기획</summary>
     <div class="vp-grid">
       <section class="vp-step"><h3>1. 소재</h3>
@@ -58,7 +58,8 @@ export function mountPlanner(root, { api, source, canNarrate, managed, posts, me
     topicRequest = '',
     planKey = '',
     planRequest = '';
-  // A request ID stays the same only while the inputs do, so a retried request is not charged twice.
+  // A failed request keeps its ID while the inputs stay the same, so retrying it is not charged twice.
+  // A finished request clears the key, so asking again with the same inputs gets a new result.
   const requestFor = (body, key, id) => {
     const next = JSON.stringify(body);
     return next === key ? [key, id] : [next, crypto.randomUUID()];
@@ -146,6 +147,7 @@ export function mountPlanner(root, { api, source, canNarrate, managed, posts, me
       if (!body.source) throw new Error('소재를 먼저 넣으세요.');
       [topicKey, topicRequest] = requestFor(body, topicKey, topicRequest);
       const result = await api('/api/videos/scenes/topics', { method: 'POST', body: { ...body, requestId: topicRequest } });
+      topicKey = '';
       topics = result.topics;
       showTopics();
       status(
@@ -177,8 +179,12 @@ export function mountPlanner(root, { api, source, canNarrate, managed, posts, me
         title: find('[data-plan-title]').value.trim(),
       };
       if (body.topic?.length > 200) body.topic = body.topic.slice(0, 200);
+      // Ask before the request, because a plan uses credits.
+      if (!discard()) return;
       [planKey, planRequest] = requestFor(body, planKey, planRequest);
-      apply(await api('/api/videos/scenes/plan', { method: 'POST', body: { ...body, requestId: planRequest } }));
+      const plan = await api('/api/videos/scenes/plan', { method: 'POST', body: { ...body, requestId: planRequest } });
+      planKey = '';
+      apply(plan);
     });
   if (source) {
     find('[data-plan-source]').value = source.slice(0, 20000);

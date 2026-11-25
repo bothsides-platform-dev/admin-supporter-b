@@ -54,9 +54,9 @@ async function setup(t, { env = {}, managed = true } = {}) {
       .run('creator', Date.now() - 1000, Date.now() + 20 * day, org);
   // Issue this month's allowance now, so each test reads its charges from a fixed balance.
   if (managed) monthlyCredits(app.db, app.db.prepare('SELECT * FROM billing_org WHERE org=?').get(org));
-  const call = async (path, body) => {
+  const call = async (path, body, method = body ? 'POST' : 'GET') => {
     const res = await fetch(origin + path, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { cookie, 'x-workspace-id': ws, 'content-type': 'application/json' },
       ...(body && { body: JSON.stringify(body) }),
     });
@@ -127,8 +127,10 @@ test('a planned script saves and quotes as returned, with exact CTA and phrases 
   assert.equal(quote.data.voice, 5);
 });
 
-test('a script without narration uses on-screen text with fixed scene lengths', async (t) => {
+test('a script without narration uses on-screen text with fixed scene lengths and marks banned words', async (t) => {
   const s = await setup(t);
+  const rules = await s.call('/api/personas/settings', { terms: ['2,000원'], locales: [], version: 0 }, 'PUT');
+  assert.equal(rules.status, 200, JSON.stringify(rules.data));
   s.setReply(() =>
     JSON.stringify({
       title: '첫 주 혜택',
@@ -153,6 +155,11 @@ test('a script without narration uses on-screen text with fixed scene lengths', 
     ],
   );
   assert.match(s.prompts[0], /행동 유도 문구로 끝맺지 마세요/);
+  assert.equal(res.data.total, 1);
+  assert.deepEqual(
+    res.data.matches.map((m) => [m.label, m.term]),
+    [['2장면 화면 문구', '2,000원']],
+  );
   const saved = await s.call('/api/videos/scenes', {
     title: res.data.title,
     voice: 'none',
@@ -216,4 +223,23 @@ test('unreadable output, missing voice service and invalid options do not use cr
   assert.equal(res.status, 400);
   assert.match(res.data.error, /음성 서비스/);
   assert.equal(quiet.prompts.length, 0);
+});
+
+test('a prompt plans one video without topic choice and passes the request as data', async (t) => {
+  const s = await setup(t);
+  s.setReply(() =>
+    JSON.stringify({ title: '봄 신메뉴', scenes: [{ text: '딸기 라떼 출시', script: '봄 한정 딸기 라떼가 나왔어요.' }] }),
+  );
+  const res = await s.call(
+    '/api/videos/scenes/plan',
+    plan({ kind: 'prompt', source: '봄 신메뉴 딸기 라떼 소개', topicMode: 'pick', language: '한국어', cta: { enabled: true, text: '' }, required: [] }),
+  );
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.scenes.length, 1);
+  assert.equal(res.data.scenes[0].duration, null);
+  const prompt = s.prompts[0];
+  assert.match(prompt, /요청에 맞는 영상 한 편을 기획하세요/);
+  assert.match(prompt, /"request":"봄 신메뉴 딸기 라떼 소개"/);
+  assert.doesNotMatch(prompt, /다음 주제 하나만/);
+  assert.match(prompt, /행동 유도 문구\(32자 이하\)로 마무리/);
 });

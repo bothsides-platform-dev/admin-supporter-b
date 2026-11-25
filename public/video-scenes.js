@@ -414,9 +414,9 @@ export async function renderSceneEditor(
       media: media.filter((m) => /^(application\/pdf|text\/|image\/(png|jpeg|webp))/.test(m.mime)),
       status: (message) => (find('[data-status]').textContent = message),
       run: act,
+      discard: () => !dirty || window.confirm('저장하지 않은 장면 편집을 닫고 AI 대본을 새 편집본으로 열까요?'),
       // A plan opens as a new edit so its narration is billed as a first script, not as scene edits.
       apply(plan) {
-        if (dirty && !window.confirm('저장하지 않은 장면 편집을 닫고 AI 대본을 새 편집본으로 열까요?')) return;
         const voice = draft.voice !== 'none' ? draft.voice : data.voices[0];
         reset();
         draft = { title: plan.title, voice: plan.narration ? voice : 'none', scenes: plan.scenes };
@@ -428,9 +428,11 @@ export async function renderSceneEditor(
           (plan.total ? ' 금칙어 ' + plan.total + '건: ' + [...new Set(plan.matches.map((m) => m.label + ' "' + m.term + '"'))].join(', ') : '');
       },
     });
-  } else if (source) {
+  }
+  // Handed-off material also stays available for a manual split without AI.
+  if (source) {
     find('[data-script]').value = source;
-    find('[data-script-panel]').open = true;
+    find('[data-script-panel]').open = readonly;
   }
   if (readonly) {
     find('[data-new]').hidden = true;
