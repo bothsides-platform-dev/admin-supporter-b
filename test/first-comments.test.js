@@ -121,7 +121,11 @@ test('each channel receives exactly one first comment on the confirmed post ID, 
   assert.equal(by('graph.facebook.com', '/page-1_55/comments').opts.headers.Authorization, 'Bearer fb-page-token');
   const yt = by('www.googleapis.com', '/youtube/v3/commentThreads');
   assert.deepEqual(JSON.parse(yt.body), {
-    snippet: { videoId: 'video-1', topLevelComment: { snippet: { textOriginal: '영상 댓글' } } },
+    snippet: {
+      channelId: 'channel-1',
+      videoId: 'video-1',
+      topLevelComment: { snippet: { textOriginal: '영상 댓글' } },
+    },
   });
   const person = by('api.linkedin.com', encodeURIComponent('urn:li:share:1'));
   assert.deepEqual(JSON.parse(person.body), {
@@ -195,6 +199,8 @@ test('first comments are limited to supported formats, lengths and permissions',
   assert.equal(firstCommentIssue(comment('instagram', 'ig', '좋아요')), '');
   assert.match(firstCommentIssue(comment('instagram', 'ig', '좋아요', { postType: 'story' })), /스토리/);
   assert.match(firstCommentIssue(comment('youtube', 'yt', '안녕', { madeForKids: true })), /아동용/);
+  assert.match(firstCommentIssue(comment('youtube', 'yt', '안녕', { privacyStatus: 'private' })), /비공개/);
+  assert.equal(firstCommentIssue(comment('youtube', 'yt', '안녕', { privacyStatus: 'unlisted' })), '');
   assert.match(firstCommentIssue(comment('tiktok', 'tt', '안녕')), /TikTok/);
   assert.match(firstCommentIssue(comment('linkedin', 'li', '가'.repeat(1251))), /1,250자/);
   assert.equal(firstCommentIssue(comment('linkedin', 'li', '가'.repeat(1250))), '');
@@ -207,4 +213,18 @@ test('first comments are limited to supported formats, lengths and permissions',
   const input = (target) => ({ workspaceId: 'ws', targets: [target], text: '본문' });
   assert.match(validateSchedule(db, input(comment('instagram', 'ig', '댓글')), 'https://x.example', {}), /SOCIAL_INBOX=1/);
   assert.equal(validateSchedule(db, input(comment('linkedin', 'li', '댓글')), 'https://x.example', {}), null);
+});
+
+test('a Coupang Partners link in a first comment is disclosed in the post and in the sent comment', async (t) => {
+  const { disclosedTarget } = await import('../public/coupang.js');
+  const link = 'https://link.coupang.com/a/abc123';
+  const shown = disclosedTarget(comment('instagram', 'ig', '구매는 ' + link), '새 가방 소개', 'short');
+  assert.equal(shown.text, '[광고] 새 가방 소개');
+  assert.equal(shown.options.firstComment, '[광고] 구매는 ' + link);
+  const f = setup(t, () => Response.json({ id: 'c1' }));
+  f.post('p', [comment('instagram', 'ig', '구매는 ' + link)]);
+  f.db.exec("UPDATE posts SET coupang_disclosure='standard'");
+  f.sent('p', 'ig', '42');
+  await f.drain();
+  assert.match(f.calls[0].body.get('message'), /^이 포스팅은 쿠팡 파트너스 활동의 일환으로.*\n\n구매는 https:\/\/link\.coupang\.com\/a\/abc123$/su);
 });

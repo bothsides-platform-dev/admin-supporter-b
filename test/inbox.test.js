@@ -273,3 +273,26 @@ test('ambiguous send requires reconciliation before another reply can be sent', 
   await route(address + '/reply', 'POST', { requestId: 'a', text: '답' });
   assert.equal(submissions, 2);
 });
+
+test('the account’s scheduled first comment is stored as its own comment, not an unanswered one', async (t) => {
+  const { base, account, route } = await setup(t, (url) => {
+    if (url.pathname.endsWith('/post-instagram/comments'))
+      return {
+        data: [
+          { id: 'c-own', text: '구매 링크는 프로필에 있어요', timestamp: stamp },
+          { id: 'c-user', from: { id: 'other', username: 'user' }, text: '얼마예요?', timestamp: stamp },
+        ],
+      };
+    assert.fail(url.pathname);
+  });
+  account('instagram');
+  base.db.exec(`CREATE TABLE first_comments(post_id TEXT,account_id TEXT,remote TEXT,state TEXT);
+    INSERT INTO first_comments VALUES('p','instagram','c-own','sent');`);
+  await route('/api/inbox/sync', 'POST', { enabled: true });
+  for (let i = 0; i < 3; i++) await runInboxQueue(base);
+  const { data } = await route('/api/inbox');
+  assert.deepEqual(
+    data.items.map((i) => i.body),
+    ['얼마예요?'],
+  );
+});

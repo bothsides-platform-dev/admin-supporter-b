@@ -2,6 +2,7 @@ import { fail, transaction } from './common.js';
 import { metaGraph } from './meta.js';
 import { linkedinHeaders } from './linkedin.js';
 import { accessToken } from './social.js';
+import { disclosedTarget } from '../public/coupang.js';
 
 const channels = ['instagram', 'facebook', 'youtube', 'linkedin'];
 
@@ -36,7 +37,11 @@ function commentRequest(ctx, account, access, postId, text) {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          snippet: { videoId: postId, topLevelComment: { snippet: { textOriginal: text } } },
+          snippet: {
+            channelId: account.external_id,
+            videoId: postId,
+            topLevelComment: { snippet: { textOriginal: text } },
+          },
         }),
       },
       read: async (response) => (await response.json()).id,
@@ -115,7 +120,12 @@ export async function runFirstComments(ctx) {
   try {
     // Instagram comments use the linked page token, as inbox replies do.
     const access = await accessToken(ctx, account, account.channel === 'instagram' ? 'inbox' : undefined);
-    const { url, init, read } = commentRequest(ctx, account, access, delivery.external_id, job.text);
+    // Apply the same Coupang Partners notice that the preview and approval showed.
+    const mode = db.prepare('SELECT coupang_disclosure FROM posts WHERE id=?').get(job.post_id)?.coupang_disclosure;
+    const text =
+      disclosedTarget({ channel: account.channel, text: '', options: { firstComment: job.text } }, '', mode)
+        .options?.firstComment ?? job.text;
+    const { url, init, read } = commentRequest(ctx, account, access, delivery.external_id, text);
     // Nothing is retried after this point: a lost response may still have created the comment.
     submitted = true;
     const response = await ctx.request(url, {

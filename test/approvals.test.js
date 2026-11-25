@@ -199,3 +199,28 @@ test('batch decisions roll back on stale items and API-created posts always ente
   );
   assert.equal(items().filter((i) => i.stage === 'approval').length, 2);
 });
+
+test('editing only an approved first comment sends that destination back for review with the comment diff', (t) => {
+  const { call, make, config, items, decision } = setup(t);
+  assert.equal(config().status, 200);
+  const p = make({
+    targets: [
+      { channel: 'threads', accountId: 'a' },
+      { channel: 'linkedin', accountId: 'b', options: { firstComment: '신청은 프로필 링크에서' } },
+    ],
+  });
+  for (const item of items('reviewer')) assert.equal(decision(item, 'reviewer').status, 200);
+  for (const item of items('client')) assert.equal(decision(item, 'client').status, 200);
+  let current = call('posts/' + p.id).data;
+  assert.equal(current.status, 'scheduled');
+  const targets = current.targets.map((x) =>
+    x.channel === 'linkedin' ? { ...x, options: { firstComment: '신청은 https://example.org/form 에서' } } : x,
+  );
+  current = call('posts/' + p.id, 'PATCH', { version: current.version, targets }, 'writer').data;
+  assert.equal(current.status, 'pending_review');
+  const pending = items('reviewer').filter((i) => i.stage === 'review');
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].current.channel, 'linkedin');
+  assert.equal(pending[0].previous.options.firstComment, '신청은 프로필 링크에서');
+  assert.equal(pending[0].current.options.firstComment, '신청은 https://example.org/form 에서');
+});

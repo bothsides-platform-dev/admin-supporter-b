@@ -214,7 +214,12 @@ function storeComments(db, job, page) {
     created=excluded.created,own=excluded.own,can_reply=excluded.can_reply`);
   const since =
     db.prepare('SELECT since FROM inbox_boundaries WHERE account=?').get(job.account_id)?.since ?? 0;
+  // A scheduled first comment is the account's own comment even if the author field is missing.
+  const firstComment = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='first_comments'").get()
+    ? db.prepare("SELECT 1 FROM first_comments WHERE account_id=? AND remote=? AND state='sent'")
+    : null;
   for (const item of page.items) {
+    if (!item.own && firstComment?.get(job.account_id, String(item.id))) item.own = true;
     const published = Date.parse(item.date);
     if (!item.id || !Number.isFinite(published))
       fail(502, '채널이 댓글 ID 또는 작성 날짜를 반환하지 않았습니다.');

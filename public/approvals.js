@@ -183,6 +183,21 @@ function card(item, ctx, reload, selection, updateSelection) {
   );
   const meta = ['instagram', 'facebook'].includes(s.channel);
   if (!meta || metaType(s) !== 'story') wrap.append(doc);
+  const comment = s.options?.firstComment,
+    oldComment = item.previous?.options?.firstComment;
+  if (comment || oldComment)
+    wrap.append(
+      el(
+        'section',
+        {},
+        el('strong', {}, '첫 댓글'),
+        el(
+          'p',
+          { className: 'approval-copy' },
+          item.previous ? changes(oldComment ?? '', comment ?? '') : comment,
+        ),
+      ),
+    );
   if (meta) {
     const label = metaTypeNames[metaType(s)];
     if(s.options?.collaborators?.length || item.previous?.options?.collaborators?.length) {

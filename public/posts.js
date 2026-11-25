@@ -143,6 +143,8 @@ function previewCard(target, text, accounts, library, ctx) {
     card.append(element('small', 'post-hint', '커뮤니티 · ' + target.options.communityId));
   if (kind !== 'story' && (text || !target.media?.length))
     card.append(element('p', 'post-preview-text', text || '여기에 원고가 표시됩니다.'));
+  if (target.options?.firstComment && kind !== 'story')
+    card.append(element('p', 'post-hint', '첫 댓글 · ' + target.options.firstComment));
   for (const [index, medium] of (target.media ?? []).entries()) {
     // Explicit links avoid fetching third-party tracking content when opening a draft.
     const link = element(
@@ -524,8 +526,8 @@ async function editor(page, ctx, original, options = {}) {
       (!hasCoupangLink(shared.value) && !working.targets.some((t) => affiliateTarget(t, shared.value)));
     disclosureHelp.textContent =
       disclosure.value === 'topic'
-        ? 'Threads 첫 글의 주제 태그는 광고로 표시됩니다. 링크가 있는 답글과 다른 채널에는 [광고]가 붙습니다.'
-        : '문구는 첫 글과 제휴 링크가 있는 답글 맨 앞에 표시됩니다.';
+        ? 'Threads 첫 글의 주제 태그는 광고로 표시됩니다. 링크가 있는 답글·첫 댓글과 다른 채널에는 [광고]가 붙습니다.'
+        : '문구는 첫 글과 제휴 링크가 있는 답글·첫 댓글 맨 앞에 표시됩니다.';
     const output = active && publication(active);
     const caption = output?.text ?? shared.value;
     showPreview(preview, output, caption, accounts, library, ctx);

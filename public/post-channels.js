@@ -47,7 +47,9 @@ export function metaFormatIssue(target) {
   return '';
 }
 
-// Official comment limits. Stories and made-for-kids videos cannot receive comments.
+// The comment APIs document no length limit, so these are conservative local caps
+// (Instagram's caption limit and LinkedIn's in-app comment limit). Stories, private and
+// made-for-kids videos cannot receive comments.
 export const firstCommentLimits = { instagram: 2200, facebook: 8000, youtube: 10000, linkedin: 1250 };
 export function firstCommentIssue(target) {
   const value = target.options?.firstComment;
@@ -59,6 +61,8 @@ export function firstCommentIssue(target) {
     return '스토리에는 첫 댓글을 달 수 없습니다.';
   if (target.channel === 'youtube' && target.options?.madeForKids === true)
     return '아동용 동영상에는 첫 댓글을 달 수 없습니다.';
+  if (target.channel === 'youtube' && target.options?.privacyStatus === 'private')
+    return '비공개 동영상에는 첫 댓글을 달 수 없습니다. 공개 또는 일부 공개를 선택하세요.';
   const limit = firstCommentLimits[target.channel];
   if ([...value].length > limit)
     return name + ' 첫 댓글은 ' + limit.toLocaleString('ko-KR') + '자까지 입력할 수 있습니다.';

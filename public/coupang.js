@@ -29,7 +29,8 @@ export function hasCoupangLink(text = '') {
 export function affiliateTarget(target, shared) {
   return (
     hasCoupangLink(target.text ?? shared) ||
-    (target.options?.replies ?? []).some((r) => hasCoupangLink(r.text))
+    (target.options?.replies ?? []).some((r) => hasCoupangLink(r.text)) ||
+    hasCoupangLink(target.options?.firstComment ?? '')
   );
 }
 const knownDisclosure =
@@ -59,8 +60,11 @@ export function disclosedTarget(target, shared, mode) {
   const tagMode = mode === 'topic' && target.channel === 'threads';
   const copy = { ...target, text: target.text ?? shared };
   if (!tagMode) copy.text = prefix(copy.text, mode);
-  if (tagMode || target.options?.replies?.length) {
+  const comment = target.options?.firstComment;
+  if (tagMode || target.options?.replies?.length || hasCoupangLink(comment ?? '')) {
     copy.options = { ...target.options };
+    // A link placed in the first comment is disclosed both there and at the start of the post.
+    if (hasCoupangLink(comment ?? '')) copy.options.firstComment = prefix(comment, mode === 'topic' ? 'short' : mode);
     if (tagMode) copy.options.topicTag = '광고';
     if (target.options?.replies)
       copy.options.replies = target.options.replies.map((reply) =>
