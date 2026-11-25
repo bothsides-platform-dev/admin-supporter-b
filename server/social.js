@@ -508,6 +508,9 @@ export async function socialRoute(ctx) {
     if (!result.changes) fail(404, '연결된 계정을 찾을 수 없습니다.');
     send(200, { ok: true });
   } else if (pathname === '/api/deliveries' && method === 'GET') {
+    const comments = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='first_comments'").get()
+      ? db.prepare('SELECT state,remote,detail FROM first_comments WHERE post_id=? AND account_id=? AND workspace_id=?')
+      : null;
     send(
       200,
       db
@@ -519,6 +522,7 @@ export async function socialRoute(ctx) {
         .all(workspaceId)
         .map((row) => ({
           ...row,
+          firstComment: comments?.get(row.postId, row.accountId, workspaceId) ?? null,
           parts: db
             .prepare(
               'SELECT position+1 AS position,state,external_id AS externalId FROM thread_parts WHERE post_id=? AND account_id=? ORDER BY position',
@@ -543,6 +547,12 @@ export function validateSchedule(db, { workspaceId, targets, text }, origin, env
     })),
   ]);
   for (let target of parts) {
+    if (
+      target.options?.firstComment &&
+      ['instagram', 'facebook', 'youtube'].includes(target.channel) &&
+      env.SOCIAL_INBOX !== '1'
+    )
+      return '첫 댓글에는 채널 댓글 권한이 필요합니다. 서버에 SOCIAL_INBOX=1을 설정하고 계정을 다시 연결하세요.';
     const account =
       target.accountId &&
       db

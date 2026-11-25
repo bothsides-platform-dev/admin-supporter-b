@@ -11,7 +11,7 @@ export async function linkedVideoFixture(){
   const dir=await mkdtemp(join(tmpdir(),'linkedin-video-'));
   const path=join(dir,'sample.mp4');execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','testsrc2=size=320x240:rate=15','-t','4','-c:v','mpeg4','-q:v','2',path]);
   const bytes=await readFile(path);assert.ok(bytes.length>75000);
-  const state={sessions:0,status:'AVAILABLE',accepted:[],attempts:[],uploaded:[],finalized:[],readback:[],ig:[],errors:[]};
+  const state={sessions:0,status:'AVAILABLE',accepted:[],attempts:[],uploaded:[],finalized:[],readback:[],ig:[],comments:[],errors:[]};
   const env={LINKEDIN_CLIENT_ID:'id',LINKEDIN_CLIENT_SECRET:'fixture',LINKEDIN_ORGANIZATIONS:'1',LINKEDIN_POST_READBACK:'1'};
   async function remote(raw,init){try{
     const u=new URL(raw), auth=init.headers.Authorization, payload=typeof init.body==='string'?JSON.parse(init.body):null;
@@ -35,6 +35,10 @@ export async function linkedVideoFixture(){
       const v=payload.finalizeUploadRequest,s=Number(v.video.split('asset')[1]);assert.deepEqual(v.uploadedPartIds,Array.from({length:Math.ceil(bytes.length/60000)},(_,i)=>'slice-'+s+'-'+i));assert.equal(v.uploadToken,'s-'+s);state.finalized.push(s);return new Response(null,{status:200});
     }
     if(u.pathname.startsWith('/rest/videos/'))return Response.json({status:state.status,id:decodeURIComponent(u.pathname.split('/').at(-1)),owner:auth==='Bearer token-org'?'urn:li:organization:101':'urn:li:person:person-id'});
+    if(u.pathname.startsWith('/rest/socialActions/') && init.method==='POST'){
+      state.comments.push({on:decodeURIComponent(u.pathname.split('/')[3]),...payload});
+      return new Response(null,{status:201,headers:{'x-restli-id':'urn:li:comment:'+state.comments.length}});
+    }
     if(u.pathname==='/rest/posts' && init.method==='POST'){
       state.attempts.push(payload);if(state.rejectPost)return new Response(null,{status:403});
       const id='urn:li:share:'+String(900+state.accepted.length);state.accepted.push({...payload,id});

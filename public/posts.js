@@ -6,6 +6,7 @@ import {
   metaTypeNames,
   targetIssue,
   xMediaTypes,
+  firstCommentLimits,
 } from './post-channels.js';
 import { recurringDates } from './post-recurrence.js';
 import { isTikTokPhoto } from './tiktok-post.js';
@@ -920,6 +921,11 @@ async function editor(page, ctx, original, options = {}) {
       select.disabled = !editable;
       select.onchange = () => {
         (active.options ??= {}).postType = select.value;
+        // Stories accept neither collaborators nor comments.
+        if (select.value === 'story') {
+          delete active.options.collaborators;
+          delete active.options.firstComment;
+        }
         renderVariants();
       };
       variants.append(field(channels[active.channel].name + ' 게시 유형', select));
@@ -964,6 +970,30 @@ async function editor(page, ctx, original, options = {}) {
         refreshPreview();
       };
       variants.append(custom);
+    }
+    if (Object.hasOwn(firstCommentLimits, active.channel) && kind !== 'story') {
+      const comment = element('textarea', 'post-control');
+      comment.rows = 2;
+      comment.value = active.options?.firstComment ?? '';
+      comment.disabled = !editable;
+      comment.placeholder = '발행 직후 내 계정으로 남길 댓글 (선택)';
+      comment.oninput = () => {
+        if (comment.value.trim()) (active.options ??= {}).firstComment = comment.value;
+        else if (active.options) delete active.options.firstComment;
+        refreshPreview();
+      };
+      variants.append(
+        field(channels[active.channel].name + ' 첫 댓글', comment),
+        element(
+          'small',
+          'post-hint',
+          '게시가 확인된 뒤 한 번만 남깁니다. ' +
+            (active.channel === 'linkedin'
+              ? '최대 1,250자.'
+              : '댓글 권한을 승인한 계정이 필요합니다.' +
+                (active.channel === 'youtube' ? ' 아동용 동영상에는 달 수 없습니다.' : '')),
+        ),
+      );
     }
     counter = element('span', 'post-count');
     issue = element('span', 'post-hint');

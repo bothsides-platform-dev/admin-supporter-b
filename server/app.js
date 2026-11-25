@@ -32,6 +32,7 @@ import {
   validateSchedule,
 } from './social.js';
 import { initReposts, handleReposts, runRepostQueue } from './reposts.js';
+import { initFirstComments, handleFirstComments, runFirstComments } from './first-comments.js';
 import { initPosts, handlePosts } from './posts.js';
 import { initCarousels, handleCarousels } from './carousels.js';
 import { initLibrary, libraryRoute, generate } from './library.js';
@@ -122,6 +123,7 @@ export function createApp(options = {}) {
   initCarousels(db);
   initSocial(db);
   initReposts(db);
+  initFirstComments(db);
   initLibrary(db);
   initStock(db);
   initPersonas(db);
@@ -173,6 +175,7 @@ export function createApp(options = {}) {
     editionRoute,
     handlePosts,
     handleReposts,
+    handleFirstComments,
     handleCarousels,
     libraryRoute,
     handleIdeaSearch,
@@ -373,6 +376,7 @@ export function createApp(options = {}) {
     reconcileVideo: () => reconcileVideoDelivery(base, base.accountToken),
     runDue: () => runDue(base),
     runRepostQueue: () => runRepostQueue(base),
+    runFirstComments: () => runFirstComments(base),
     runVideoQueue: () => runVideoQueue(base),
     runFeedQueue: () => runFeedQueue(base),
     runInboxQueue: () => runInboxQueue(base),

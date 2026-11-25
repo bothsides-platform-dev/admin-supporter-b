@@ -26,7 +26,7 @@ rtk proxy pnpm start
 | Instagram·Facebook | Facebook 로그인을 사용합니다. 승인된 페이지와 연결된 Instagram 프로페셔널 계정을 사용할 수 있습니다. |
 | LinkedIn 회사 페이지 | `LINKEDIN_ORGANIZATIONS=1`로 설정하고 회사 페이지 주소 또는 ID를 입력해 연결합니다. LinkedIn 앱에 조직 관리·발행 권한이 있어야 합니다. 개인·회사 계정은 작성기에서 별도로 선택합니다. |
 | YouTube·TikTok | 발행 대상 계정이 허용하는 공개 범위를 선택합니다. TikTok 사진 발행에는 TikTok에서 소유권을 확인한 공개 HTTPS `APP_ORIGIN`이 필요합니다. 외부 CDN을 함께 쓸 때는 검증된 경로를 `TIKTOK_VERIFIED_URL_PREFIXES`에 쉼표로 구분합니다. 운영 발행에는 채널 앱 승인이 필요합니다. |
-| 추가 권한 | 댓글·멘션 수집과 답글에 필요한 권한은 `SOCIAL_INBOX=1`, 승인받은 LinkedIn 분석 권한은 `LINKEDIN_ANALYTICS=1`로 요청합니다. 설정을 바꾼 뒤 해당 채널을 다시 연결하세요. |
+| 추가 권한 | 댓글·멘션 수집과 답글, Instagram·Facebook·YouTube 첫 댓글에 필요한 권한은 `SOCIAL_INBOX=1`, 승인받은 LinkedIn 분석 권한은 `LINKEDIN_ANALYTICS=1`로 요청합니다. 설정을 바꾼 뒤 해당 채널을 다시 연결하세요. |
 | X 미디어 | 기존 텍스트 전용 연결은 **채널 연결**에서 같은 X 계정에 `media.write`를 추가 승인합니다. 원글과 연속 글의 답글마다 사진 최대 4장이나 GIF·동영상 1개를 첨부할 수 있습니다. |
 | AI | Chat Completions 호환 서비스의 `AI_API_KEY`, `AI_MODEL`, 선택 사항인 `AI_BASE_URL`을 사용합니다. |
 | 카드뉴스 이미지·템플릿 | `AI_IMAGE_MODEL`로 장별 이미지를 생성하거나 선택한 참고 사진을 편집합니다. `AI_VISION_MODEL`은 참고 사진에서 템플릿을 추출합니다. 이미지와 비전의 주소·키는 각각 `AI_IMAGE_`, `AI_VISION_` 접두사의 `BASE_URL`과 `API_KEY`로 지정합니다. |

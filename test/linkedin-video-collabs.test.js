@@ -36,3 +36,21 @@ test('Instagram feed, carousel parent, reel invite collaborators once and reject
   for(const [type,handles] of [['feed',['studio']],['story',['brand']],['feed',['Same','@same']],['feed',['one','two','three','four']],['feed',['https://other.example']]])assert.ok((await send([image],{postType:type,collaborators:handles})).status>=400);
   assert.ok((await send([image],{collaborators:['someone']},'org','linkedin')).status>=400);
 });
+
+test('a LinkedIn company post saved with a first comment comments once on the accepted post and reports it in delivery results',async(t)=>{
+  const f=await linkedVideoFixture();t.after(f.close);const {app,state,call}=f;
+  const post=await call('/api/posts',{publishNow:true,status:'scheduled',text:'회사 소식',targets:[{channel:'linkedin',accountId:'org',options:{firstComment:'자세한 내용은 링크에서 확인하세요.'}}]});
+  assert.equal(post.status,201,JSON.stringify(post.data));
+  assert.equal(post.data.targets[0].options.firstComment,'자세한 내용은 링크에서 확인하세요.');
+  await app.runDue();assert.equal(f.delivery(post.data.id).status,'sent');
+  assert.equal(await app.runFirstComments(),true);assert.equal(await app.runFirstComments(),false);
+  assert.deepEqual(state.comments,[{on:'urn:li:share:900',actor:'urn:li:organization:101',object:'urn:li:share:900',message:{text:'자세한 내용은 링크에서 확인하세요.'}}]);
+  const results=(await call('/api/deliveries')).data;
+  assert.deepEqual(results.find(d=>d.postId===post.data.id).firstComment,{state:'sent',remote:'urn:li:comment:1',detail:null});
+  // TikTok targets and Instagram stories reject a first comment before anything is scheduled.
+  const story=await call('/api/posts',{status:'draft',text:'스토리',targets:[{channel:'instagram',accountId:'ig',media:[{type:'image',url:'https://example.test/s.jpg'}],options:{postType:'story',firstComment:'댓글'}}]});
+  assert.equal(story.status,201,JSON.stringify(story.data));
+  const scheduled=await call('/api/posts/'+story.data.id,{status:'scheduled',publishNow:true,version:story.data.version},'PATCH');
+  assert.equal(scheduled.status,400);assert.match(scheduled.data.error,/스토리/);
+  assert.equal((await call('/api/posts',{status:'draft',text:'틱톡',targets:[{channel:'tiktok',options:{firstComment:'댓글'}}]})).status,400);
+});

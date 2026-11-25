@@ -53,6 +53,44 @@ export function linkedinPageForm(connect) {
   );
 }
 
+const firstCommentNames = {
+  queued: '대기',
+  sending: '보내는 중',
+  sent: '게시됨',
+  failed: '실패',
+  unknown: '확인 필요',
+  cancelled: '취소',
+};
+function firstCommentLine(d, ctx) {
+  const c = d.firstComment;
+  const retry =
+    ['failed', 'unknown'].includes(c.state) && ctx.workspace.role !== 'client'
+      ? actionButton(
+          '첫 댓글 다시 보내기',
+          async () => {
+            const unknown = c.state === 'unknown';
+            if (
+              unknown &&
+              !window.confirm('채널에 댓글이 이미 달렸을 수 있습니다. 채널에서 확인했고 다시 보낼까요?')
+            )
+              return;
+            await ctx.api('/api/first-comments/retry', {
+              method: 'POST',
+              body: { post: d.postId, account: d.accountId, confirmUnknown: unknown },
+            });
+            await ctx.reload();
+          },
+          ctx.notify,
+        )
+      : null;
+  return el(
+    'p',
+    { className: 'muted' },
+    ['첫 댓글 ' + firstCommentNames[c.state], c.detail, c.remote].filter(Boolean).join(' · '),
+    ...(retry ? [' ', retry] : []),
+  );
+}
+
 export async function renderAccounts(root, ctx) {
   const [{ accounts, available, linkedinOrganizations }, deliveries, reposts] = await Promise.all([
     ctx.api('/api/accounts'),
@@ -225,6 +263,7 @@ export async function renderAccounts(root, ctx) {
               record(
                 d.title || '게시물',
                 [d.name, status[d.status], d.message, d.externalId].filter(Boolean).join(' · '),
+                ...(d.firstComment ? [firstCommentLine(d, ctx)] : []),
                 ...(d.parts?.length > 1
                   ? [
                       el(

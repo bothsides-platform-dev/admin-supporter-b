@@ -152,3 +152,29 @@ test('ambiguous and foreign accounts, invalid rows, stale previews and client mu
   assert.equal((await call('/commit', { ...submit, requestId: 'later' })).status, 409);
   assert.equal(db.prepare('SELECT count(*) n FROM posts').get().n, 1);
 });
+
+test('a bulk first comment becomes a reply on Threads and a post comment on LinkedIn', async (t) => {
+  const { call, db } = setup(t);
+  const later = new Date(Date.now() + 3 * 86400000).toISOString();
+  const data = {
+    timeZone: 'Asia/Seoul',
+    defaultAccounts: ['ta', 'la'],
+    rows: [{ text: '본문', scheduledAt: later, firstComment: '링크는 여기' }],
+  };
+  const preview = await call('/preview', data);
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  const created = await call('/commit', {
+    ...data,
+    expectedTimes: preview.data.rows.map((r) => r.scheduledAt),
+    requestId: 'comment-batch',
+  });
+  assert.equal(created.data.count, 1);
+  const targets = JSON.parse(db.prepare('SELECT targets FROM posts').get().targets);
+  assert.deepEqual(
+    targets.map((x) => [x.channel, x.options]),
+    [
+      ['threads', { replies: [{ text: '링크는 여기' }] }],
+      ['linkedin', { firstComment: '링크는 여기' }],
+    ],
+  );
+});

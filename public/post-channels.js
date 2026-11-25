@@ -47,6 +47,24 @@ export function metaFormatIssue(target) {
   return '';
 }
 
+// Official comment limits. Stories and made-for-kids videos cannot receive comments.
+export const firstCommentLimits = { instagram: 2200, facebook: 8000, youtube: 10000, linkedin: 1250 };
+export function firstCommentIssue(target) {
+  const value = target.options?.firstComment;
+  if (value === undefined) return '';
+  const name = channels[target.channel].name;
+  if (!Object.hasOwn(firstCommentLimits, target.channel)) return name + '에는 첫 댓글을 예약할 수 없습니다.';
+  if (typeof value !== 'string' || !value.trim()) return '첫 댓글 내용을 입력해 주세요.';
+  if (['instagram', 'facebook'].includes(target.channel) && metaType(target) === 'story')
+    return '스토리에는 첫 댓글을 달 수 없습니다.';
+  if (target.channel === 'youtube' && target.options?.madeForKids === true)
+    return '아동용 동영상에는 첫 댓글을 달 수 없습니다.';
+  const limit = firstCommentLimits[target.channel];
+  if ([...value].length > limit)
+    return name + ' 첫 댓글은 ' + limit.toLocaleString('ko-KR') + '자까지 입력할 수 있습니다.';
+  return '';
+}
+
 export function characterCount(channel, value) {
   if (channel === 'youtube') return new TextEncoder().encode(value).length;
   if (channel === 'tiktok') return value.length;
@@ -105,6 +123,8 @@ export function targetIssue(target, sharedText, disclosureMode) {
   )
     return '스토리에는 원고가 표시되지 않습니다. 쿠팡 파트너스 링크와 대가성 문구는 피드 또는 릴스에서 게시하세요.';
   target = disclosedTarget(target, sharedText, disclosureMode);
+  const commentIssue = firstCommentIssue(target);
+  if (commentIssue) return commentIssue;
   const { name } = channels[target.channel];
   const limit = isTikTokPhoto(target) ? 4000 : channels[target.channel].limit;
   const text = target.text ?? sharedText;

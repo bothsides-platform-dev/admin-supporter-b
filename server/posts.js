@@ -1,7 +1,7 @@
 import { coupangModes, disclosedTarget } from '../public/coupang.js';
 import { syncXReservation } from './billing-x.js';
 import { randomUUID } from 'node:crypto';
-import { channels, targetIssue, collaboratorsIssue } from '../public/post-channels.js';
+import { channels, targetIssue, collaboratorsIssue, firstCommentLimits } from '../public/post-channels.js';
 import { recurringDates } from '../public/post-recurrence.js';
 import { transaction, digest } from './common.js';
 import { initApprovals, syncPostApprovals, waitingStates } from './approvals.js';
@@ -220,7 +220,7 @@ function parseTargets(targets, ctx, oldTargets = []) {
     if (item.text !== undefined) target.text = checkString(item.text, 100000, '채널 원고');
     if (item.options !== undefined) {
       check(isRecord(item.options), '채널 옵션을 확인해 주세요.');
-      const { repostMinutes, ...options } = item.options;
+      const { repostMinutes, firstComment, ...options } = item.options;
       if (channels[item.channel].chainLimit)
         target.options = chainOptions(item.channel, options, ctx, oldTargets);
       else if (['youtube', 'tiktok'].includes(item.channel))
@@ -250,6 +250,14 @@ function parseTargets(targets, ctx, oldTargets = []) {
           '자동 재게시는 0분부터 30일 사이로 지정하세요.',
         );
         (target.options ??= {}).repostMinutes = repostMinutes;
+      }
+      if (firstComment !== undefined) {
+        check(
+          Object.hasOwn(firstCommentLimits, item.channel),
+          channels[item.channel].name + '에는 첫 댓글을 예약할 수 없습니다.',
+        );
+        check(typeof firstComment === 'string' && firstComment.length <= 20000, '첫 댓글을 확인해 주세요.');
+        if (firstComment.trim()) (target.options ??= {}).firstComment = firstComment;
       }
     }
     if (item.media !== undefined) target.media = parseMedia(item.media, ctx, oldTargets);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { fail, stringField, transaction } from './common.js';
 import { prepareBulkPost, insertBulkPost } from './posts.js';
 import { localScheduleClock } from '../public/post-recurrence.js';
+import { firstCommentLimits } from '../public/post-channels.js';
 import { csvRows, readWorkbook } from './import-table.js';
 
 const columns = {
@@ -242,11 +243,11 @@ function postBody(row, ids, all, library, due, tiktokConsent) {
   const targets = ids.map((id) => {
     const a = all.find((a) => a.id === id);
     const target = { channel: a.channel, accountId: id, media };
-    if (row.firstComment) {
-      if (!['threads', 'x'].includes(a.channel))
-        fail(400, '이 채널은 대량 발행에서 첫 댓글을 지원하지 않습니다.');
+    // Threads and X continue the post as a reply; other channels comment after publishing.
+    if (row.firstComment && ['threads', 'x'].includes(a.channel))
       target.options = { replies: [{ text: row.firstComment }] };
-    }
+    else if (row.firstComment && !Object.hasOwn(firstCommentLimits, a.channel))
+      fail(400, '이 채널은 첫 댓글을 지원하지 않습니다.');
     if (
       row.postType &&
       !(
@@ -282,6 +283,8 @@ function postBody(row, ids, all, library, due, tiktokConsent) {
       };
     } else if (row.privacy && row.privacy !== '전체 공개' && row.privacy !== '공개')
       fail(400, '이 채널의 공개 범위를 확인해 주세요.');
+    if (row.firstComment && Object.hasOwn(firstCommentLimits, a.channel))
+      (target.options ??= {}).firstComment = row.firstComment;
     return target;
   });
   return { status: 'scheduled', title: row.title, text: row.text, targets, scheduledAt: due };

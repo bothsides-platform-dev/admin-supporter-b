@@ -28,6 +28,13 @@ schedule(
   3000,
 );
 schedule('예약 재게시', app.runRepostQueue, 3000);
+schedule(
+  '첫 댓글',
+  async () => {
+    for (let i = 0; i < 10; i++) if (!(await app.runFirstComments())) break;
+  },
+  3000,
+);
 schedule('Threads 토큰 갱신', app.maintainTokens, 6 * 3600000);
 schedule('채널 게시 결과', app.reconcileVideo, 5000);
 schedule('영상 렌더', app.runVideoQueue, 2000);
