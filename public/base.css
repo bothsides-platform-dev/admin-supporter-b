@@ -468,3 +468,30 @@ label.field,
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
+/* Missing required phrases: a status list in editors and a confirmation before output. */
+.phrase-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  padding: 1.25rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+.phrase-dialog::backdrop {
+  background: rgb(20 35 30 / 0.45);
+}
+.phrase-dialog h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.15rem;
+}
+.phrase-dialog ul {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+  overflow-wrap: anywhere;
+}
+.phrase-dialog .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

@@ -16,6 +16,7 @@ import { Transform } from 'node:stream';
 import { fail, stringField, transaction } from './common.js';
 import { writingPreferences, checkExpressions, voiceSettings } from './personas.js';
 import { correctContent, nameFixes } from '../public/brand-rules.js';
+import { placeInText } from '../public/required-phrases.js';
 
 export function initLibrary(db) {
   db.exec(`
@@ -332,9 +333,14 @@ export async function libraryRoute(ctx) {
     const source = stringField(body.source, '원고 또는 소재', 50000);
     const language = stringField(body.language || '한국어', '언어', 80);
     const channel = stringField(body.channel || '일반', '채널', 80);
-    const content = await ctx.generate(
+    const generated = await ctx.generate(
       `${channel} 채널에 맞게 ${tasks[body.action]}하세요. 언어는 ${language}입니다. 완성된 결과만 출력하세요.\n\n${source}`,
     );
+    // New drafts get the brand's required phrases; edits of existing text are left as written.
+    const content =
+      body.action === 'draft'
+        ? placeInText(generated, voiceSettings(db, workspaceId).phrases, language)
+        : generated;
     send(200, {
       content,
       ...checkExpressions(voiceSettings(db, workspaceId).terms, [{ label: '원고', text: content }]),

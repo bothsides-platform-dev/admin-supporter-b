@@ -3,6 +3,9 @@ import { digest, transaction } from './common.js';
 import { carouselVideo } from './carousel-export.js';
 import { deckStock } from './stock.js';
 import { carouselAi, initCarouselAi } from './carousel-ai.js';
+import { voiceSettings } from './personas.js';
+import { brandFor } from './library.js';
+import { placeInDeck } from '../public/required-phrases.js';
 
 const defaults = {
   format: 'portrait',
@@ -14,6 +17,7 @@ const defaults = {
   photoPosition: 'top',
   brand: '',
   logo: '',
+  footer: '',
 };
 
 class InputError extends Error {
@@ -67,6 +71,8 @@ function design(input = {}) {
     photoPosition: input.photoPosition ?? result.photoPosition,
     brand: string(input.brand ?? '', 100, '브랜드 이름'),
     logo: image(input.logo),
+    // A small line drawn on every card; brand phrases for "모든 장" go here.
+    footer: string(input.footer ?? '', 200, '아래쪽 줄'),
   };
 }
 
@@ -218,7 +224,12 @@ export async function handleCarousels(ctx) {
       }
     } else if (id === 'generate') {
       if (method !== 'POST') throw new InputError('허용하지 않는 요청입니다.', 405);
-      send(200, await generateDraft(body, generate));
+      // Brand required phrases are placed here so the editor, API and MCP drafts all get them.
+      const draft = await generateDraft(body, generate);
+      send(
+        200,
+        placeInDeck(draft, voiceSettings(db, workspaceId).phrases, brandFor(db, workspaceId).language),
+      );
     } else if (!id && method === 'GET') {
       send(
         200,

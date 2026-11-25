@@ -3,6 +3,7 @@ import { checkExpressions, voiceSettings } from './personas.js';
 import { ttsConfig } from './video-scenes.js';
 import { ctaLimit, phrasePlaces, planLanguages, planTypes } from '../public/video-plan-options.js';
 import { correctText, nameFixes } from '../public/brand-rules.js';
+import { sceneLines } from '../public/required-phrases.js';
 
 // Limits match normalize() in video-scenes.js, so a plan can be saved and rendered as returned.
 const maxScenes = 16,
@@ -117,26 +118,54 @@ function readingSeconds(text, language) {
   return Math.min(8, Math.max(2.5, Math.round((1.2 + text.length / perSecond) * 2) / 2));
 }
 
-// The model is asked for these lines, but the exact text is guaranteed here.
-function place(scenes, phrase, at) {
-  const where = at === 'first' ? [0] : at === 'last' ? [scenes.length - 1] : scenes.map((_, i) => i);
-  if (where.some((i) => scenes[i].text.includes(phrase))) return;
-  const i = at === 'first' ? 0 : scenes.length - 1,
-    old = scenes[i].text;
-  const joined = !old ? phrase : at === 'first' ? phrase + '\n' + old : old + '\n' + phrase;
-  if (joined.length <= textLimit) scenes[i].text = joined;
-  else scenes.splice(at === 'first' ? 0 : scenes.length, 0, { text: phrase, script: '' });
+// The model is asked for the per-video lines, but the exact text is guaranteed here. Lines for the
+// same end are placed together, so a later line cannot push an earlier one off the first or last
+// scene. Each end needs at most one extra scene.
+function placeLines(scenes, lines) {
+  const has = (i, l) => (l.variants ?? [l.text]).some((v) => scenes[i].text.includes(v));
+  const block = (list) => [...new Set(list.map((l) => l.text))];
+  const chunks = (texts) =>
+    texts.reduce((out, t) => {
+      const lastChunk = out.at(-1);
+      if (lastChunk && (lastChunk + '\n' + t).length <= textLimit) out[out.length - 1] = lastChunk + '\n' + t;
+      else out.push(t);
+      return out;
+    }, []);
+  const firsts = block(lines.filter((l) => l.at === 'first' && !has(0, l)));
+  if (firsts.length) {
+    const joined = [...firsts, scenes[0].text].filter(Boolean).join('\n');
+    if (joined.length <= textLimit) scenes[0].text = joined;
+    else scenes.unshift(...chunks(firsts).map((text) => ({ text, script: '' })));
+  }
+  const last = () => scenes.length - 1;
+  const lasts = block(
+    lines.filter(
+      (l) => (l.at === 'last' && !has(last(), l)) || (l.at === 'any' && !scenes.some((_, i) => has(i, l))),
+    ),
+  );
+  if (lasts.length) {
+    const joined = [scenes[last()].text, ...lasts].filter(Boolean).join('\n');
+    if (joined.length <= textLimit) scenes[last()].text = joined;
+    else scenes.push(...chunks(lasts).map((text) => ({ text, script: '' })));
+  }
+  if (scenes.length > maxScenes) scenes.length = maxScenes;
 }
 
 export async function planScenes(ctx) {
   const o = options(ctx);
   // AI output gets the language's official names, so the exact lines are spelled the same way
   // before they are requested and checked; otherwise a corrected line would be added twice.
-  const fix = nameFixes(voiceSettings(ctx.db, ctx.workspaceId).nouns, o.language);
+  const settings = voiceSettings(ctx.db, ctx.workspaceId);
+  const fix = nameFixes(settings.nouns, o.language);
   o.phrases = o.phrases.map((p) => ({ ...p, text: correctText(p.text, fix) }));
   o.ctaText = correctText(o.ctaText, fix);
-  const extra = o.phrases.length + (o.ctaText ? 1 : 0),
-    room = maxScenes - extra;
+  // Brand phrases keep their exact text and are not sent to the model.
+  const lines = [
+    ...o.phrases.map((p) => ({ text: p.text, at: p.at })),
+    ...(o.ctaText ? [{ text: o.ctaText, at: 'last' }] : []),
+    ...sceneLines(settings.phrases, o.language),
+  ];
+  const room = maxScenes - (lines.some((l) => l.at === 'first') ? 1 : 0) - (lines.some((l) => l.at !== 'first') ? 1 : 0);
   const parsed = json(await ctx.generate(planPrompt(o, room)));
   if (!parsed || !Array.isArray(parsed.scenes)) fail(502, 'AI 응답에서 장면 대본을 읽지 못했습니다. 다시 시도하세요.');
   const scenes = parsed.scenes
@@ -155,8 +184,7 @@ export async function planScenes(ctx) {
     fail(502, 'AI가 장면 길이 제한을 넘는 대본을 만들었습니다. 다시 시도하세요.');
   if (o.narration && !scenes.some((s) => s.script))
     fail(502, 'AI가 내레이션 대본을 만들지 못했습니다. 다시 시도하세요.');
-  for (const p of o.phrases) place(scenes, p.text, p.at);
-  if (o.ctaText) place(scenes, o.ctaText, 'last');
+  placeLines(scenes, lines);
   const title =
     o.title ||
     (typeof parsed.title === 'string' && parsed.title.trim().slice(0, 120)) ||

@@ -3,7 +3,9 @@ import {approvedExport} from './creative-check.js';
 import {editionControls} from './creative-editions.js';
 import { openVideoExports } from './video-exports.js';
 import { mountPlanner } from './video-planner.js';
-import { bannedTerms, checkSections, paintBanned, selectText } from './banned-panel.js';
+import { brandSettings, checkSections, paintBanned, selectText } from './banned-panel.js';
+import { sceneProblems } from './required-phrases.js';
+import { confirmPhrases, paintPhrases } from './phrase-check.js';
 const escapeHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -32,6 +34,7 @@ export async function renderSceneEditor(
     <div data-editions></div><button type="button" data-new>새 편집본</button></section>
     <div data-planner></div>
     <div class="banned-box" data-banned role="status" hidden></div>
+    <div class="banned-box" data-phrases role="status" hidden></div>
     <div class="vs-editor"><section class="vs-controls"><label>영상 제목<input data-title maxlength="120"></label>
       <details data-script-panel><summary>대본에서 장면 나누기</summary>
         <label>전체 대본<textarea data-script rows="5" placeholder="빈 줄로 장면을 구분하세요."></textarea></label>
@@ -54,7 +57,8 @@ export async function renderSceneEditor(
     <p data-status role="status"></p><section class="vs-results"><h2>내보낸 장면 영상</h2><div data-jobs></div></section></div>`;
   const find = (s) => root.querySelector(s),
     all = (s) => [...root.querySelectorAll(s)];
-  const terms = readonly ? [] : await bannedTerms(api);
+  const brand = readonly ? { terms: [], phrases: [] } : await brandSettings(api),
+    terms = brand.terms;
   // Each warning line opens the scene and selects the text, as in Posteady's script review.
   function showBanned() {
     if (readonly) return;
@@ -77,6 +81,11 @@ export async function renderSceneEditor(
       checkSections(terms, sections),
       '줄을 누르면 해당 장면으로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.',
     );
+    paintPhrases(find('[data-phrases]'), sceneProblems(draft.scenes, brand.phrases), (p) => {
+      index = p.index;
+      edit();
+      find('[data-field=text]').focus();
+    });
   }
   let data = { images: [], projects: [], jobs: [], voices: [] },
     draft,
@@ -390,6 +399,8 @@ export async function renderSceneEditor(
   find('[data-save]').onclick = () => act(save);
   find('[data-render]').onclick = () =>
     act(async () => {
+      // Asked before saving, confirming credits or queueing, as Posteady does before a render.
+      if (!(await confirmPhrases(sceneProblems(draft.scenes, brand.phrases), '그래도 렌더'))) return;
       if (!draft.id || dirty) await save();
       const maxCredits=await acceptVideoCost(api,'/api/videos/scenes/quote',{projectId:draft.id});
       if(maxCredits===null)return;

@@ -1,5 +1,6 @@
 import { el, form, field, panel, heading, muted, button, option, link, actionButton } from './ui.js';
 import { sourcePicker } from './sources.js';
+import { phrasePlaces } from './required-phrases.js';
 
 const channels = {
   threads: 'Threads',
@@ -330,6 +331,24 @@ export async function renderPersonas(root, ctx) {
       groups.append(row);
     };
     original.confusables.forEach(addGroup);
+    // Required phrases are placed in new card news, AI scripts and AI drafts, and checked before
+    // a card or video is downloaded, rendered or turned into a post.
+    const phraseRows = el('div', { className: 'stack' });
+    const addPhrase = (phrase) => {
+      const row = el(
+        'div',
+        { className: 'voice-locale' },
+        field('문구', input('phrase', phrase.text || '', 100)),
+        field('넣을 자리', select('at', Object.entries(phrasePlaces), phrase.at || 'closing')),
+        field(
+          '언어별 문구 (한 줄에 "영어: 문구"처럼)',
+          area('phraseLanguages', (phrase.languages || []).map((l) => l.language + ': ' + l.text).join('\n'), 2, 2100),
+        ),
+      );
+      row.append(button('문구 삭제', () => row.remove()));
+      phraseRows.append(row);
+    };
+    original.phrases.forEach(addPhrase);
     const homepage = input('homepage', original.company.homepage, 300);
     homepage.type = 'url';
     const intro = area('intro', original.company.intro, 4, 2000);
@@ -354,6 +373,14 @@ export async function renderPersonas(root, ctx) {
         }),
       })),
       company: { homepage: homepage.value.trim(), intro: intro.value.trim() },
+      phrases: [...phraseRows.children].map((row) => ({
+        text: row.querySelector('[name=phrase]').value.trim(),
+        at: row.querySelector('[name=at]').value,
+        languages: lines(row.querySelector('[name=phraseLanguages]').value).map((line) => {
+          const [language, text] = pair(line);
+          return { language, text };
+        }),
+      })),
     });
     if (!canEdit) {
       content.append(
@@ -370,6 +397,12 @@ export async function renderPersonas(root, ctx) {
           ...(original.confusables.length
             ? original.confusables.map((g) => el('p', {}, g.names.map((x) => x.name).join(' ≠ ')))
             : [muted('등록된 이름이 없습니다.')]),
+        ),
+        panel(
+          el('h2', {}, '필수 문구'),
+          ...(original.phrases.length
+            ? original.phrases.map((p) => el('p', {}, phrasePlaces[p.at] + ' · ' + p.text))
+            : [muted('등록된 필수 문구가 없습니다.')]),
         ),
         panel(
           el('h2', {}, '회사 사실'),
@@ -403,6 +436,10 @@ export async function renderPersonas(root, ctx) {
             el('h3', {}, '회사 사실'),
             field('공식 홈페이지 주소', homepage),
             field('회사 소개', intro),
+            el('h3', {}, '필수 문구'),
+            muted('표지는 첫 장·첫 장면, 마무리는 마지막 장·장면, 모든 장은 카드뉴스 아래쪽 줄, 아무 곳은 없을 때 마지막에, 캡션은 게시물 본문 끝에 넣습니다. 영상의 모든 장과 롱폼 클립에는 아직 넣지 않습니다.'),
+            phraseRows,
+            button('필수 문구 추가', () => addPhrase({})),
             el('h3', {}, '헷갈리기 쉬운 이름'),
             muted('같은 묶음의 이름은 서로 바꿔 쓰지 않습니다. 이 이름들은 틀리기 쉬운 표기로 넣을 수 없습니다.'),
             groups,

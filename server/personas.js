@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { fail, stringField, transaction } from './common.js';
 import { findExpressions } from '../public/expressions.js';
 import { officialFor, sameName } from '../public/brand-rules.js';
+import { phrasePlaces, placeInText } from '../public/required-phrases.js';
 
 const fields = ['name', 'voice', 'hook', 'structure', 'cta'];
 const normalize = (s) => s.trim().normalize('NFC').toLocaleLowerCase();
@@ -22,7 +23,7 @@ export function initPersonas(db) {
   if (!db.prepare('PRAGMA table_info(voice_settings)').all().some((c) => c.name === 'rules'))
     db.exec("ALTER TABLE voice_settings ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'");
 }
-const emptyRules = () => ({ nouns: [], confusables: [], company: { homepage: '', intro: '' } });
+const emptyRules = () => ({ nouns: [], confusables: [], company: { homepage: '', intro: '' }, phrases: [] });
 const getPersona = (db, ws, id) =>
   db
     .prepare(
@@ -96,6 +97,17 @@ function brandRules(body, old) {
     if (names.length < 2) fail(400, '헷갈리기 쉬운 이름은 묶음마다 두 개 이상 적어 주세요.');
     return { names };
   });
+  const phrases = (body.phrases === undefined ? old.phrases : list(body.phrases, '필수 문구', 10)).map((p) => {
+    if (!Object.hasOwn(phrasePlaces, p?.at)) fail(400, '필수 문구를 넣을 자리를 선택하세요.');
+    return {
+      text: stringField(p.text, '필수 문구', 100),
+      at: p.at,
+      languages: list(p.languages ?? [], '언어별 문구', 20).map((l) => ({
+        language: stringField(l?.language, '언어', 80),
+        text: stringField(l?.text, '언어별 문구', 100),
+      })),
+    };
+  });
   const company = body.company === undefined ? old.company : body.company;
   if (!company || typeof company !== 'object') fail(400, '회사 사실을 확인하세요.');
   const homepage = optional(company.homepage, '공식 홈페이지 주소', 300);
@@ -112,7 +124,7 @@ function brandRules(body, old) {
         fail(400, '헷갈리기 쉬운 이름에 적은 이름은 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
       seen.push(wrong);
     }
-  return { nouns, confusables, company: { homepage, intro: optional(company.intro, '회사 소개', 2000) } };
+  return { nouns, confusables, company: { homepage, intro: optional(company.intro, '회사 소개', 2000) }, phrases };
 }
 function values(input) {
   return {
@@ -267,11 +279,12 @@ async function remix(ctx) {
     topic = optional(body.topic, '새 주제', 2000),
     channel = optional(body.channel || '일반', '채널', 80);
   const prefs = writingPreferences(ctx, language);
-  const content = await ctx.generate(
+  const remixed = await ctx.generate(
     '선택한 내 게시물에서 효과적인 첫 문장과 전개를 찾아, 이 패턴을 결합한 새로운 게시물 원고 하나를 작성하세요. ' +
       '새 주제가 있으면 그 주제로 쓰고 채널, 언어, 페르소나·표기 설정을 적용하세요. 수치·경험을 지어내지 말고 완성된 본문만 반환하세요.\n' +
       JSON.stringify({ topic, outputLanguage: language, channel, preferences: prefs, sources: chosen }),
   );
+  const content = placeInText(remixed, voiceSettings(ctx.db, ctx.workspaceId).phrases, language);
   return {
     content,
     ...checkExpressions(prefs.forbiddenExpressions, [{ label: '원고', text: content }]),

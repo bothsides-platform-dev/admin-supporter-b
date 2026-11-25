@@ -36,6 +36,10 @@ test('proper nouns, confusable names and company facts are saved and rejected wh
     await page.getByLabel('회사 소개').fill('소셜 예약 도구');
     await page.getByRole('button', { name: '묶음 추가' }).click();
     await page.getByLabel('이름 (한 줄에 "이름: 설명")').fill('김민수: 대표\n김민서: 디자이너');
+    await page.getByRole('button', { name: '필수 문구 추가' }).click();
+    await page.getByLabel('문구', { exact: true }).fill('문의 1588-0000');
+    await page.getByLabel('넣을 자리').selectOption({ label: '마무리' });
+    await page.getByLabel('언어별 문구 (한 줄에 "영어: 문구"처럼)').fill('영어: Call 1588-0000');
     await page.getByRole('button', { name: '규칙 저장' }).click();
     await expect(page.getByText('브랜드 규칙을 저장했습니다.')).toBeVisible();
     const saved = JSON.parse(app.db.prepare('SELECT rules FROM voice_settings').get().rules);
@@ -57,6 +61,7 @@ test('proper nouns, confusable names and company facts are saved and rejected wh
         },
       ],
       company: { homepage: 'https://posteady.test', intro: '소셜 예약 도구' },
+      phrases: [{ text: '문의 1588-0000', at: 'closing', languages: [{ language: '영어', text: 'Call 1588-0000' }] }],
     });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 

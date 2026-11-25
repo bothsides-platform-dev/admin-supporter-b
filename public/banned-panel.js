@@ -1,9 +1,10 @@
 import { excerpt, findExpressions } from './expressions.js';
 
-export const bannedTerms = (api) =>
+export const brandSettings = (api) =>
   api('/api/personas')
-    .then((r) => r.settings?.terms ?? [])
-    .catch(() => []);
+    .then((r) => ({ terms: r.settings?.terms ?? [], phrases: r.settings?.phrases ?? [] }))
+    .catch(() => ({ terms: [], phrases: [] }));
+export const bannedTerms = (api) => brandSettings(api).then((s) => s.terms);
 
 // Sections are {label, text, jump?(match)}. A jump moves the person to the text, as in Posteady.
 export function checkSections(terms, sections) {

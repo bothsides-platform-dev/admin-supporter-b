@@ -2,7 +2,9 @@ import { approvedExport, reviewStates } from './creative-check.js';
 import { editionControls } from './creative-editions.js';
 import { mountCarouselAi } from './carousel-ai.js';
 import { stockPicker, photoCredit } from './stock.js';
-import { bannedTerms, checkSections, paintBanned, selectText } from './banned-panel.js';
+import { brandSettings, checkSections, paintBanned, selectText } from './banned-panel.js';
+import { deckProblems, placeInText } from './required-phrases.js';
+import { confirmPhrases, paintPhrases } from './phrase-check.js';
 
 const dimensions = { square: 1080, portrait: 1350, tall: 1440, story: 1920 };
 const designDefaults = {
@@ -268,8 +270,20 @@ export async function drawSlide(deck, index) {
     ctx.fillText(line, textX, y);
     y += bodyHeight;
   }
-  ctx.fillStyle = design.accent;
   ctx.textAlign = 'left';
+  // The footer line holds brand phrases for every card: two lines at most, then an ellipsis.
+  if (design.footer) {
+    ctx.fillStyle = design.foreground;
+    ctx.font = `500 24px ${sans}`;
+    let lines = wrapLines(ctx, design.footer, width);
+    if (lines.length > 2) {
+      let second = lines[1];
+      while (second && ctx.measureText(second + '…').width > width) second = [...second].slice(0, -1).join('');
+      lines = [lines[0], second + '…'];
+    }
+    lines.forEach((line, i) => ctx.fillText(line, margin, h - margin - 78 + i * 30));
+  }
+  ctx.fillStyle = design.accent;
   ctx.fillRect(margin, h - margin - 6, (width * (index + 1)) / slides.length, 6);
   ctx.fillStyle = design.foreground;
   ctx.font = `500 25px ${sans}`;
@@ -418,7 +432,8 @@ export async function renderCarousels(
 ) {
   const readOnly = workspace?.role === 'client';
   const reviews = (await api('/api/creative-reviews')).enabled;
-  const terms = readOnly ? [] : await bannedTerms(api);
+  const brand = readOnly ? { terms: [], phrases: [] } : await brandSettings(api),
+    terms = brand.terms;
   let deck,
     selected = 0,
     dirty = false,
@@ -611,6 +626,7 @@ export async function renderCarousels(
         <button data-action="compose">게시물로 사용</button><button data-action="zip">PNG 묶음 ZIP</button><button data-action="pdf">PDF</button><button class="ce-main" data-action="save">저장</button></div></header>
       <p data-errors role="alert"></p>
       <div class="banned-box" data-banned role="status" hidden></div>
+      <div class="banned-box" data-phrases role="status" hidden></div>
       ${exportControls()}
       <label class="ce-title">카드뉴스 이름<input data-key="title" maxlength="120" value="${escapeHtml(deck.title)}" placeholder="카드뉴스 이름 입력"></label>
       <div class="ce-layout"><section class="ce-preview-panel">
@@ -669,6 +685,7 @@ export async function renderCarousels(
           )
           .join('')}</div>
         <label>브랜드 이름<input data-design="brand" maxlength="100" value="${escapeHtml(d.brand)}"></label>
+        <label>모든 장 아래쪽 줄<input data-design="footer" maxlength="200" value="${escapeHtml(d.footer ?? '')}" placeholder="필수 문구 등 모든 장에 작게 넣을 글"></label>
         <div class="ce-actions"><label class="ce-file">로고 ${d.logo ? '교체' : '추가'}<input type="file" data-image="logo" accept="image/png,image/jpeg,image/webp"></label>
           ${d.logo ? '<button data-action="remove-logo">로고 제거</button>' : ''}</div></section>
         ${deck.id ? '<button class="ce-danger" data-action="delete">카드뉴스 삭제</button>' : ''}</div>
@@ -734,6 +751,11 @@ export async function renderCarousels(
       { label: '브랜드 이름', text: deck.design.brand ?? '', jump: at(null, '[data-design="brand"]') },
     ];
     paintBanned(box, checkSections(terms, sections), '줄을 누르면 해당 글로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.');
+    paintPhrases($('[data-phrases]'), deckProblems(deck, brand.phrases), (p) => {
+      selected = p.index;
+      structure();
+      $('[data-key="body"]').focus();
+    });
   }
   const edit = (record, changed) => {
     selected = 0;
@@ -885,6 +907,15 @@ export async function renderCarousels(
     void run(async () => {
       const { action, page, record } = button.dataset;
       let approvedDeck, approvedCopy;
+      // Missing required phrases are confirmed before any save, approval, charge or download.
+      const output = {
+        zip: '그래도 내려받기',
+        pdf: '그래도 내려받기',
+        'channel-zip': '그래도 내려받기',
+        video: '그래도 내려받기',
+        compose: '그래도 게시물 만들기',
+      }[action];
+      if (output && !readOnly && !(await confirmPhrases(deckProblems(deck, brand.phrases), output))) return;
       if (['zip', 'pdf', 'channel-zip', 'request', 'request-channel', 'video'].includes(action)) {
         const enabled = (await api('/api/creative-reviews')).enabled;
         if (enabled || action === 'video') await persist();
@@ -1040,7 +1071,8 @@ export async function renderCarousels(
           notify(media.length + '장을 게시물에 첨부했습니다.');
           openPost({
             title: deck.title,
-            text: deck.slides[0].heading,
+            // Caption phrases go at the end of the post text.
+            text: placeInText(deck.slides[0].heading, brand.phrases.filter((p) => p.at === 'caption')),
             targets: [{ channel: 'instagram', media }],
             status: 'draft',
           });

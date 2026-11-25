@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { handleCarousels, initCarousels, textToSlides } from '../server/carousels.js';
 import { packPdf, packZip } from '../public/carousels.js';
+import { initLibrary } from '../server/library.js';
+import { initPersonas } from '../server/personas.js';
 
 function app(t) {
   const db = new DatabaseSync(':memory:');
@@ -10,6 +12,8 @@ function app(t) {
     "CREATE TABLE workspaces(id TEXT PRIMARY KEY); INSERT INTO workspaces VALUES ('alpha'),('beta');",
   );
   initCarousels(db);
+  initLibrary(db);
+  initPersonas(db);
   t.after(() => db.close());
   return async (method, suffix, body, opts = {}) => {
     let response;

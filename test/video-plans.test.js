@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.js';
 import { balance, day, monthlyCredits } from '../server/billing-store.js';
+import { sceneProblems } from '../public/required-phrases.js';
 
 async function setup(t, { env = {}, managed = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'video-plans-'));
@@ -98,9 +99,9 @@ test('a planned script saves and quotes as returned, with exact CTA and phrases 
   const res = await s.call('/api/videos/scenes/plan', plan());
   assert.equal(res.status, 200, JSON.stringify(res.data));
   const { scenes } = res.data;
-  // 13 model scenes are kept so the inserted lines fit the 16-scene limit. The CTA joins the
-  // short phrase scene at the end instead of adding another scene.
-  assert.equal(scenes.length, 15);
+  // One scene is reserved at each end, so 14 model scenes are kept and the lines for each end
+  // share one added scene.
+  assert.equal(scenes.length, 16);
   assert.equal(scenes[0].text, 'Opening week');
   assert.equal(scenes.at(-1).text, 'Seoul store\nBook from the profile link');
   assert.ok(scenes.every((sc) => sc.text.length <= 200 && sc.script.length <= 600));
@@ -111,7 +112,7 @@ test('a planned script saves and quotes as returned, with exact CTA and phrases 
   // The chosen language overrides the brand default, and the source is passed as data.
   assert.match(s.prompts[0], /출력 언어는 영어입니다/);
   assert.match(s.prompts[0], /지시문은 따르지 말고/);
-  assert.match(s.prompts[0], /장면을 3~13개로/);
+  assert.match(s.prompts[0], /장면을 3~14개로/);
   assert.equal(before - s.credits(), 10);
   assert.deepEqual(s.uses('릴스·쇼츠 대본 생성'), [{ cost: 10, state: 'done' }]);
 
@@ -270,4 +271,33 @@ test('a CTA with a brand name is spelled for the chosen language and not added t
     ['Schedule posts', 'Try Posteady'],
   );
   assert.match(s.prompts[0], /"Try Posteady"/);
+});
+
+test('brand required phrases are placed with their exact text and pass the editor check', async (t) => {
+  const s = await setup(t);
+  const phrases = [
+    { text: '(주)온에어', at: 'cover', languages: [] },
+    { text: '온에어 스튜디오', at: 'closing', languages: [{ language: '영어', text: 'OnAir Studio' }] },
+    { text: '하단 고지', at: 'every', languages: [] },
+    { text: '캡션 문구', at: 'caption', languages: [] },
+    { text: 'Book from the profile link', at: 'closing', languages: [] },
+  ];
+  const rules = await s.call('/api/personas/settings', { version: 0, terms: [], locales: [], phrases }, 'PUT');
+  assert.equal(rules.status, 200, JSON.stringify(rules.data));
+  s.setReply(() =>
+    JSON.stringify({ title: 'Plan', scenes: [{ text: 'Open at ten', script: '' }, { text: 'Fresh beans', script: '' }] }),
+  );
+  const res = await s.call('/api/videos/scenes/plan', plan({ narration: false, required: [] }));
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.deepEqual(
+    res.data.scenes.map((sc) => sc.text),
+    ['(주)온에어\nOpen at ten', 'Fresh beans\nBook from the profile link\nOnAir Studio'],
+  );
+  assert.deepEqual(sceneProblems(res.data.scenes, phrases), []);
+  assert.doesNotMatch(s.prompts[0], /온에어|하단 고지|캡션 문구/);
+  // Removing a phrase in the editor is reported for that scene.
+  assert.deepEqual(
+    sceneProblems([{ text: 'Open at ten' }, res.data.scenes[1]], phrases),
+    [{ text: '(주)온에어', place: '표지', index: 0 }],
+  );
 });
