@@ -196,10 +196,11 @@ export async function renderBulk(root, ctx) {
     async () => {
       checked = (await ctx.api('/api/bulk/preview', { method: 'POST', body: args() })).rows;
       draw();
-      const n = checked.filter((r) => r.error).length;
-      status.textContent = n
-        ? n + '행의 내용을 수정한 뒤 다시 검사해 주세요.'
-        : checked.length + '행을 예약할 수 있습니다.';
+      const n = checked.filter((r) => r.error).length,
+        banned = checked.filter((r) => r.banned?.total).length;
+      status.textContent =
+        (n ? n + '행의 내용을 수정한 뒤 다시 검사해 주세요.' : checked.length + '행을 예약할 수 있습니다.') +
+        (banned ? ' 금칙어가 있는 행 ' + banned + '개는 행 상태에서 확인하세요. 예약은 막지 않습니다.' : '');
       commit.disabled = n > 0 || !checked.length;
     },
     ctx.notify,
@@ -237,7 +238,10 @@ export async function renderBulk(root, ctx) {
       const state =
         result?.error ??
         (result
-          ? result.accountNames.join(', ') + ' · ' + timeLabel(result.scheduledAt, zone.value)
+          ? result.accountNames.join(', ') +
+            ' · ' +
+            timeLabel(result.scheduledAt, zone.value) +
+            (result.banned?.total ? ' · 금칙어 ' + result.banned.total + '곳: ' + result.banned.places.join(', ') : '')
           : '검사 전');
       container.append(
         el(

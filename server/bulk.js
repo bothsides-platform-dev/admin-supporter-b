@@ -4,6 +4,8 @@ import { prepareBulkPost, insertBulkPost } from './posts.js';
 import { localScheduleClock } from '../public/post-recurrence.js';
 import { firstCommentLimits } from '../public/post-channels.js';
 import { csvRows, readWorkbook } from './import-table.js';
+import { voiceSettings } from './personas.js';
+import { findExpressions } from '../public/expressions.js';
 
 const columns = {
   accounts: '계정',
@@ -296,7 +298,8 @@ function inspect(ctx) {
     fail(400, '한 번에 1~200행을 등록할 수 있습니다.');
   const clock = clockFor(timeZone),
     all = accounts(ctx),
-    planner = slotPlanner(ctx);
+    planner = slotPlanner(ctx),
+    terms = voiceSettings(ctx.db, ctx.workspaceId).terms;
   const library = ctx.db
     .prepare('SELECT id,name,mime FROM media WHERE workspace_id=?')
     .all(ctx.workspaceId);
@@ -331,10 +334,17 @@ function inspect(ctx) {
       const body = postBody(item.row, item.ids, all, library, due, tiktokConsent);
       const prepared = prepareBulkPost(ctx, body);
       if (!item.due) planner.reserve(item.ids, due);
+      // Banned expressions are reported in the row status but do not stop scheduling.
+      const banned = findExpressions(terms, [
+        { label: '본문', text: item.row.text },
+        { label: '첫 댓글', text: item.row.firstComment },
+        { label: '제목', text: item.row.title },
+      ]);
       return {
         index: item.index,
         accountNames: item.ids.map((id) => all.find((a) => a.id === id).name),
         scheduledAt: due,
+        banned: { total: banned.total, places: [...new Set(banned.matches.map((m) => m.label + ' "' + m.text + '"'))] },
         prepared,
       };
     } catch (error) {

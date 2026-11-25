@@ -143,6 +143,23 @@ test('literal forbidden expressions retain UTF-16 selection positions, line numb
     (e) => e.status === 409,
   );
 });
+test('banned expressions ignore case and term spacing, but not addresses, email, accounts or hashtags', () => {
+  const text = 'FREE 배송! 업계1위 업계  1위\nhttps://shop.test/free @free_shop #업계1위 help@free.test free';
+  const r = checkExpressions(['free', '업계 1위'], [{ label: '원고', text }]);
+  assert.deepEqual(
+    r.matches.map((m) => [m.term, m.text, m.line]),
+    [
+      ['free', 'FREE', 1],
+      ['업계 1위', '업계1위', 1],
+      ['업계 1위', '업계  1위', 1],
+      ['free', 'free', 2],
+    ],
+  );
+  assert.equal(r.total, 4);
+  for (const m of r.matches) assert.equal(text.slice(m.start, m.end), m.text);
+  // A term without spaces does not match words that only touch across a space.
+  assert.equal(checkExpressions(['사기'], [{ text: '공짜 사 기회' }]).total, 0);
+});
 test('writer sends selected voice and target-language instructions to the configured provider and flags output terms', async (t) => {
   const { call, base } = setup(t);
   const p = await call('POST', '', voice);

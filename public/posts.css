@@ -475,3 +475,29 @@ textarea.post-control {
 .bulk-view details .field {
   margin-block: 0.5rem;
 }
+.post-banned {
+  padding: 0.75rem 1rem;
+  border: 1px solid #e2c58b;
+  background: #fff8e8;
+  color: #5b4310;
+  border-radius: 0.6rem;
+  margin-bottom: 0.85rem;
+  display: grid;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.post-banned[hidden] {
+  display: none;
+}
+.post-banned ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.approval-banned {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #fff8e8;
+  color: #5b4310;
+  overflow-wrap: anywhere;
+}

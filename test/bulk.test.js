@@ -7,6 +7,7 @@ import { initSocial } from '../server/social.js';
 import { initLibrary } from '../server/library.js';
 import { initPosts } from '../server/posts.js';
 import { initBulk, handleBulk } from '../server/bulk.js';
+import { initPersonas } from '../server/personas.js';
 
 function setup(t) {
   const db = new DatabaseSync(':memory:');
@@ -16,6 +17,7 @@ function setup(t) {
   initLibrary(db);
   initSocial(db);
   initBulk(db);
+  initPersonas(db);
   db.exec("INSERT INTO workspaces VALUES('a','팀 A'),('b','팀 B')");
   for (const [id, ws, channel, name] of [
     ['ta', 'a', 'threads', 'team'],
@@ -177,4 +179,33 @@ test('a bulk first comment becomes a reply on Threads and a post comment on Link
       ['linkedin', { firstComment: '링크는 여기' }],
     ],
   );
+});
+
+test('bulk rows report banned expressions in their status without blocking the schedule', async (t) => {
+  const { call, db } = setup(t);
+  db.prepare('INSERT INTO voice_settings VALUES(?,?,?,1)').run('a', '[]', JSON.stringify(['최저가', 'free']));
+  const later = new Date(Date.now() + 3 * 86400000).toISOString();
+  const data = {
+    timeZone: 'Asia/Seoul',
+    defaultAccounts: ['la'],
+    rows: [
+      { text: '오늘만 최 저가! https://shop.test/free', scheduledAt: later, firstComment: 'FREE 배송' },
+      { text: '깨끗한 문장', scheduledAt: new Date(Date.now() + 4 * 86400000).toISOString() },
+    ],
+  };
+  const preview = await call('/preview', data);
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  assert.deepEqual(
+    preview.data.rows.map((r) => r.banned),
+    [
+      { total: 1, places: ['첫 댓글 "FREE"'] },
+      { total: 0, places: [] },
+    ],
+  );
+  const created = await call('/commit', {
+    ...data,
+    expectedTimes: preview.data.rows.map((r) => r.scheduledAt),
+    requestId: 'banned-batch',
+  });
+  assert.equal(created.data.count, 2);
 });

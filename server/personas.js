@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, stringField, transaction } from './common.js';
+import { findExpressions } from '../public/expressions.js';
 
 const fields = ['name', 'voice', 'hook', 'structure', 'cta'];
 const normalize = (s) => s.trim().normalize('NFC').toLocaleLowerCase();
@@ -96,49 +97,15 @@ function updateSettings(ctx) {
 export function checkExpressions(terms, sections) {
   if (!Array.isArray(sections) || !sections.length || sections.length > 100)
     fail(400, '검사할 구간을 1~100개 입력하세요.');
-  let total = 0,
-    length = 0;
-  const matches = [];
-  for (const [section, item] of sections.entries()) {
+  let length = 0;
+  const checked = sections.map((item) => {
     const label = optional(item?.label, '구간', 120),
-      src = item?.text;
-    if (typeof src !== 'string' || (length += src.length) > 100000)
+      text = item?.text;
+    if (typeof text !== 'string' || (length += text.length) > 100000)
       fail(400, '검사 원문은 총 100,000자까지 지원합니다.');
-    const starts = [0];
-    for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
-    for (const term of terms) {
-      let offset = 0,
-        index,
-        retained = 0;
-      while ((index = src.indexOf(term, offset)) !== -1) {
-        total++;
-        offset = index + 1;
-        if (retained++ >= 500) continue;
-        let lo = 0,
-          hi = starts.length;
-        while (lo + 1 < hi) {
-          const mid = Math.floor((lo + hi) / 2);
-          if (starts[mid] <= index) lo = mid;
-          else hi = mid;
-        }
-        matches.push({
-          section,
-          label,
-          term,
-          start: index,
-          end: index + term.length,
-          line: lo + 1,
-          column: index - starts[lo] + 1,
-        });
-      }
-    }
-    if (matches.length > 500) {
-      matches.sort((a, b) => a.section - b.section || a.start - b.start || b.end - a.end);
-      matches.length = 500;
-    }
-  }
-  matches.sort((a, b) => a.section - b.section || a.start - b.start || b.end - a.end);
-  return { matches, total };
+    return { label, text };
+  });
+  return findExpressions(terms, checked);
 }
 async function analyze(ctx) {
   const { body, db, workspaceId } = ctx;

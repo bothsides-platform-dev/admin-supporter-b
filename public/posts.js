@@ -1,4 +1,5 @@
 import { affiliateTarget, coupangModes, disclosedTarget, hasCoupangLink } from './coupang.js';
+import { excerpt, findExpressions } from './expressions.js';
 import {
   channels,
   characterCount,
@@ -315,7 +316,7 @@ function repetitionControls(timing, time, working) {
   return (action) => (action === 'schedule' && enabled.checked ? { repeat: rule() } : {});
 }
 
-function youtubeControls(target, editable) {
+function youtubeControls(target, editable, changed) {
   const box = element('section', 'post-video-options');
   const options = (target.options ??= {});
   box.append(element('h3', '', '영상 발행 설정'));
@@ -347,6 +348,7 @@ function youtubeControls(target, editable) {
   title.disabled = !editable;
   title.oninput = () => {
     options.title = title.value;
+    changed();
   };
   const audience = makeSelect(
     [
@@ -396,15 +398,21 @@ async function editor(page, ctx, original, options = {}) {
   const preview = element('aside', 'post-preview panel');
   const columns = element('div', 'post-columns');
   columns.append(left, preview);
-  page.append(heading, errorBox, columns);
-  let accounts, library, brand;
+  // Banned expressions only warn, as in Posteady: scheduling and publishing stay available.
+  const bannedBox = element('div', 'post-banned');
+  bannedBox.setAttribute('role', 'status');
+  bannedBox.hidden = true;
+  page.append(heading, errorBox, bannedBox, columns);
+  let accounts, library, brand, terms;
   const platformOptions = new Map();
   try {
-    const [accountData, media, preferences] = await Promise.all([
+    const [accountData, media, preferences, voice] = await Promise.all([
       ctx.api('/api/accounts'),
       ctx.api('/api/media'),
       ctx.api('/api/brand'),
+      ctx.api('/api/personas').catch(() => null),
     ]);
+    terms = voice?.settings?.terms ?? [];
     brand = preferences;
     accounts = accountData.accounts;
     library = media;
@@ -501,7 +509,39 @@ async function editor(page, ctx, original, options = {}) {
   if (!editable || template) timing.hidden = true;
   const repeating = repetitionControls(timing, scheduleTime, working);
   let counter, issue;
+  function bannedReport() {
+    const sections = [{ label: '공통 원고', text: shared.value }];
+    for (const t of working.targets) {
+      const account = accounts.find((a) => a.id === t.accountId);
+      const name = channels[t.channel].name + (account ? ' · ' + account.name : '');
+      if (typeof t.text === 'string') sections.push({ label: name + ' 원고', text: t.text });
+      for (const [i, reply] of (t.options?.replies ?? []).entries())
+        sections.push({ label: name + ' ' + (i + 2) + '번째 글', text: reply.text ?? '' });
+      if (t.options?.firstComment) sections.push({ label: name + ' 첫 댓글', text: t.options.firstComment });
+      if (t.channel === 'youtube' && t.options?.title) sections.push({ label: name + ' 제목', text: t.options.title });
+    }
+    return { sections, ...findExpressions(terms, sections) };
+  }
+  function showBanned() {
+    const report = bannedReport();
+    bannedBox.hidden = !editable || !report.total;
+    if (bannedBox.hidden) return report;
+    const list = element('ul');
+    for (const m of report.matches.slice(0, 10))
+      list.append(element('li', '', m.label + ' · ' + m.term + ' — ' + excerpt(report.sections[m.section].text, m)));
+    bannedBox.replaceChildren(
+      element('strong', '', '금칙어 ' + report.total + '곳'),
+      list,
+      element(
+        'small',
+        '',
+        (report.total > 10 ? '먼저 나온 10곳을 표시했습니다. ' : '') + '금칙어가 있어도 예약과 게시는 막지 않습니다.',
+      ),
+    );
+    return report;
+  }
   function refreshPreview() {
+    showBanned();
     const disclosureMissing = working.targets.some(
       (t) =>
         t.channel === 'tiktok' &&
@@ -1021,7 +1061,7 @@ async function editor(page, ctx, original, options = {}) {
     }
     if (active.channel === 'tiktok')
       variants.append(tikTokControls(active, ctx, editable, platformOptions, refreshPreview));
-    if (active.channel === 'youtube') variants.append(youtubeControls(active, editable));
+    if (active.channel === 'youtube') variants.append(youtubeControls(active, editable, refreshPreview));
     refreshPreview();
   }
   title.disabled = shared.disabled = !editable;
@@ -1065,6 +1105,14 @@ async function editor(page, ctx, original, options = {}) {
             ? working.scheduledAt
             : date.toISOString();
       } else if (action === 'publish') body.publishNow = true;
+      const banned = status === 'scheduled' ? bannedReport().total : 0;
+      if (
+        banned &&
+        !window.confirm(
+          '금칙어 ' + banned + '곳이 남아 있습니다. 그래도 ' + (action === 'publish' ? '발행할까요?' : '예약할까요?'),
+        )
+      )
+        return;
       if (status === 'scheduled' && working.targets.some((t) => t.channel === 'x')) {
         const quote = await ctx.api('/api/billing/x-quote', {
           method: 'POST',

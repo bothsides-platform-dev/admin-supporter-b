@@ -2,6 +2,7 @@ import { creativeCard } from './creative-review.js';
 import { el, panel, heading, field, option, muted, button, form, actionButton } from './ui.js';
 import { channels, metaType, metaTypeNames } from './post-channels.js';
 import { isTikTokPhoto, tiktokPrivacy } from './tiktok-post.js';
+import { findExpressions } from './expressions.js';
 
 const stageNames = {
   review: '검토 대기',
@@ -198,6 +199,24 @@ function card(item, ctx, reload, selection, updateSelection) {
         ),
       ),
     );
+  // Approvers see the same banned-expression warning as the author before deciding.
+  const banned = findExpressions(ctx.bannedTerms ?? [], [
+    { label: '원고', text: s.text ?? '' },
+    ...(s.options?.replies ?? []).map((r, i) => ({ label: i + 2 + '번째 글', text: r.text ?? '' })),
+    { label: '첫 댓글', text: comment ?? '' },
+    { label: 'YouTube 제목', text: s.channel === 'youtube' ? (s.options?.title ?? '') : '' },
+  ]);
+  if (banned.total)
+    wrap.append(
+      el(
+        'p',
+        { className: 'approval-banned', role: 'note' },
+        '금칙어 ' +
+          banned.total +
+          '곳 · ' +
+          [...new Set(banned.matches.map((m) => m.label + ' "' + m.text + '"'))].join(', '),
+      ),
+    );
   if (meta) {
     const label = metaTypeNames[metaType(s)];
     if(s.options?.collaborators?.length || item.previous?.options?.collaborators?.length) {
@@ -340,9 +359,13 @@ export async function renderApprovals(root, ctx) {
     kind = 'all';
   async function load() {
     root.dispatchEvent(new Event('creative-review-updated'));
-    const [payload, team] = await Promise.all([
+    const [payload, team, bannedTerms] = await Promise.all([
       ctx.api('/api/approvals'),
       manager ? ctx.api('/api/team') : [],
+      ctx
+        .api('/api/personas')
+        .then((r) => r.settings.terms)
+        .catch(() => []),
     ]);
     const selected = new Map();
     const mine = payload.items.filter((i) => i.mine);
@@ -405,7 +428,9 @@ export async function renderApprovals(root, ctx) {
         (i) => kind === 'all' || (i.kind ?? 'post') === kind,
       );
       list.replaceChildren(
-        ...rows.map((item) => (item.creative ? creativeCard : card)(item, ctx, load, selected, batch)),
+        ...rows.map((item) =>
+          (item.creative ? creativeCard : card)(item, { ...ctx, bannedTerms }, load, selected, batch),
+        ),
       );
       if (!rows.length) list.append(muted('검토할 콘텐츠가 없습니다.'));
     }
