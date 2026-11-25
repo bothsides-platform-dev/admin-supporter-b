@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fail, stringField, transaction } from './common.js';
+import { requireSource, sourcesOn } from './media-sources.js';
 import { fetchPublic } from './public-download.js';
 import { seal, unseal } from './social.js';
 import { storeMedia } from './library.js';
@@ -417,9 +418,11 @@ export async function handleStock(ctx) {
         configured: !!ctx.env[p.key],
       })),
       saved: assets.map(saved),
+      blocked: !sourcesOn(db, workspaceId).stock,
     });
   } else if (pathname === '/api/stock/search' && method === 'POST') {
     authorized(ctx);
+    requireSource(db, workspaceId, 'stock');
     const { provider, page = 1 } = ctx.body,
       q = stringField(ctx.body.query, '사진 검색어', 100);
     if (!Number.isInteger(page) || page < 1 || page > 100) fail(400, '검색 페이지를 확인하세요.');
@@ -451,8 +454,10 @@ export async function handleStock(ctx) {
         ),
       })),
     });
-  } else if (pathname === '/api/stock/save' && method === 'POST') send(201, await save(ctx));
-  else if (method === 'DELETE' && /^\/api\/stock\/[\w-]+$/.test(pathname)) {
+  } else if (pathname === '/api/stock/save' && method === 'POST') {
+    requireSource(db, workspaceId, 'stock');
+    send(201, await save(ctx));
+  } else if (method === 'DELETE' && /^\/api\/stock\/[\w-]+$/.test(pathname)) {
     authorized(ctx);
     const row = assetById(ctx, pathname.split('/').pop());
     if (!row || row.provider !== 'unsplash' || !row.listed)

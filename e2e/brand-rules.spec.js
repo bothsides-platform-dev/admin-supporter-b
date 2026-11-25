@@ -62,6 +62,7 @@ test('proper nouns, confusable names and company facts are saved and rejected wh
       ],
       company: { homepage: 'https://posteady.test', intro: '소셜 예약 도구' },
       phrases: [{ text: '문의 1588-0000', at: 'closing', languages: [{ language: '영어', text: 'Call 1588-0000' }] }],
+      sources: { stock: true, ai: true },
     });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
@@ -76,6 +77,26 @@ test('proper nouns, confusable names and company facts are saved and rejected wh
       '포스티디',
       'Posteddy',
     ]);
+
+    // Turning off both media sources hides stock search and AI image generation in card news.
+    await page.getByLabel('틀리기 쉬운 표기 (한 줄에 하나)').fill('포스티디');
+    await page.getByLabel('무료 이미지 (Pexels·Pixabay·Unsplash)').uncheck();
+    await page.getByLabel('AI 생성 이미지').uncheck();
+    await page.getByRole('button', { name: '규칙 저장' }).click();
+    await expect(page.getByText('브랜드 규칙을 저장했습니다.')).toBeVisible();
+    expect(JSON.parse(app.db.prepare('SELECT rules FROM voice_settings').get().rules).sources).toEqual({
+      stock: false,
+      ai: false,
+    });
+    await page.goto(url + '/#carousels');
+    await page.getByRole('button', { name: '빈 카드로 시작' }).click();
+    await page.getByText('스톡 사진 선택', { exact: true }).click();
+    await expect(page.getByText('브랜드 규칙에서 끈 출처예요. 무료 이미지 출처를 켜야')).toBeVisible();
+    await page.getByText('AI 이미지와 참고 템플릿', { exact: true }).click();
+    await expect(page.locator('[data-ai-image-provider]')).toHaveText(
+      '브랜드 규칙에서 AI 생성 출처를 꺼서 이미지를 만들 수 없습니다.',
+    );
+    await expect(page.getByRole('button', { name: '현재 장 이미지 생성' })).toBeHidden();
   } finally {
     app.server.closeAllConnections();
     await new Promise((r) => app.server.close(r));

@@ -495,3 +495,12 @@ label.field,
   justify-content: flex-end;
   gap: 0.5rem;
 }
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+label.check input {
+  width: auto;
+  margin: 0;
+}

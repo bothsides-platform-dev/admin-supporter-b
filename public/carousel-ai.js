@@ -53,7 +53,14 @@ export function mountCarouselAi(
       const [info, media] = await Promise.all([api('/api/carousels/ai-tools'), api('/api/media')]);
       if (!panel.isConnected) return;
       tools = info;
-      const images = media.filter((m) => imageTypes.includes(m.mime) && m.size <= referenceLimit);
+      // Images from sources turned off in the brand rules are hidden from this picker.
+      const blocked = new Set(info.blockedMedia ?? []);
+      const images = media.filter(
+        (m) => imageTypes.includes(m.mime) && m.size <= referenceLimit && !blocked.has(m.id),
+      );
+      const aiOff = info.sources?.ai === false;
+      $('[data-image-prompt]').closest('label').hidden = aiOff;
+      $('[data-ai="generate"]').hidden = aiOff;
       reference.replaceChildren(
         new Option('선택 안 함', ''),
         ...images.map((m) => new Option(m.name, m.id)),
@@ -64,7 +71,9 @@ export function mountCarouselAi(
         ...info.templates.map((t) => new Option(t.name, t.id)),
       );
       template.value = selectedTemplate;
-      $('[data-ai-image-provider]').textContent = info.image.enabled
+      $('[data-ai-image-provider]').textContent = aiOff
+        ? '브랜드 규칙에서 AI 생성 출처를 꺼서 이미지를 만들 수 없습니다.'
+        : info.image.enabled
         ? '생성하면 입력한 설명과 선택한 참고 이미지 한 장을 ' +
           info.image.host +
           '에 보냅니다. 원본은 미디어에 저장됩니다.'

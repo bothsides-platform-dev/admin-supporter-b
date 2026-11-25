@@ -349,6 +349,12 @@ export async function renderPersonas(root, ctx) {
       phraseRows.append(row);
     };
     original.phrases.forEach(addPhrase);
+    const sourceBox = (name, label) => {
+      const box = el('input', { type: 'checkbox', name, checked: original.sources[name] });
+      return el('label', { className: 'check' }, box, ' ' + label);
+    };
+    const stockSource = sourceBox('stock', '무료 이미지 (Pexels·Pixabay·Unsplash)'),
+      aiSource = sourceBox('ai', 'AI 생성 이미지');
     const homepage = input('homepage', original.company.homepage, 300);
     homepage.type = 'url';
     const intro = area('intro', original.company.intro, 4, 2000);
@@ -373,6 +379,10 @@ export async function renderPersonas(root, ctx) {
         }),
       })),
       company: { homepage: homepage.value.trim(), intro: intro.value.trim() },
+      sources: {
+        stock: stockSource.querySelector('input').checked,
+        ai: aiSource.querySelector('input').checked,
+      },
       phrases: [...phraseRows.children].map((row) => ({
         text: row.querySelector('[name=phrase]').value.trim(),
         at: row.querySelector('[name=at]').value,
@@ -397,6 +407,14 @@ export async function renderPersonas(root, ctx) {
           ...(original.confusables.length
             ? original.confusables.map((g) => el('p', {}, g.names.map((x) => x.name).join(' ≠ ')))
             : [muted('등록된 이름이 없습니다.')]),
+        ),
+        panel(
+          el('h2', {}, '소재 출처'),
+          el(
+            'p',
+            {},
+            '무료 이미지 ' + (original.sources.stock ? '켜짐' : '꺼짐') + ' · AI 생성 ' + (original.sources.ai ? '켜짐' : '꺼짐'),
+          ),
         ),
         panel(
           el('h2', {}, '필수 문구'),
@@ -440,6 +458,10 @@ export async function renderPersonas(root, ctx) {
             muted('표지는 첫 장·첫 장면, 마무리는 마지막 장·장면, 모든 장은 카드뉴스 아래쪽 줄, 아무 곳은 없을 때 마지막에, 캡션은 게시물 본문 끝에 넣습니다. 영상의 모든 장과 롱폼 클립에는 아직 넣지 않습니다.'),
             phraseRows,
             button('필수 문구 추가', () => addPhrase({})),
+            el('h3', {}, '소재 출처'),
+            muted('끈 출처는 카드뉴스와 대본 영상의 미디어 선택에서 숨기고 새로 넣을 수 없습니다. 이미 넣은 미디어와 직접 올린 파일은 그대로 씁니다. 웹 사진 출처는 이 앱에 아직 없습니다.'),
+            stockSource,
+            aiSource,
             el('h3', {}, '헷갈리기 쉬운 이름'),
             muted('같은 묶음의 이름은 서로 바꿔 쓰지 않습니다. 이 이름들은 틀리기 쉬운 표기로 넣을 수 없습니다.'),
             groups,

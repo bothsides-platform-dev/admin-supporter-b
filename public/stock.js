@@ -104,6 +104,12 @@ export function stockPicker(ctx, apply) {
     loaded = true;
     try {
       await refresh();
+      if (state.blocked) {
+        content.replaceChildren(
+          muted('브랜드 규칙에서 끈 출처예요. 무료 이미지 출처를 켜야 스톡 사진을 검색하고 고를 수 있습니다.'),
+        );
+        return;
+      }
       const ready = state.providers.filter((p) => p.configured);
       if (ready.length && ctx.workspace?.role !== 'client') {
         const select = el('select', { name: 'provider' }, ...ready.map((p) => option(p.id, p.name)));

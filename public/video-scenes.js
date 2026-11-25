@@ -178,9 +178,14 @@ export async function renderSceneEditor(
     find('[data-scene-title]').textContent = index + 1 + '번 장면';
     const scene = draft.scenes[index];
     const image = find('[data-field=imageId]');
+    // Images from sources turned off in the brand rules can stay where they are but not be chosen.
     image.replaceChildren(
       new Option('기본 배경색', ''),
-      ...data.images.map((i) => new Option(i.name, i.id)),
+      ...data.images.map((i) => {
+        const option = new Option(i.blocked ? i.name + ' (브랜드 규칙에서 끈 출처)' : i.name, i.id);
+        option.disabled = i.blocked && i.id !== scene.imageId;
+        return option;
+      }),
     );
     if (scene.imageId && !data.images.some((i) => i.id === scene.imageId))
       image.add(new Option('삭제된 이미지', scene.imageId));

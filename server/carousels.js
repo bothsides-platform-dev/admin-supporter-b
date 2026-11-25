@@ -6,6 +6,7 @@ import { carouselAi, initCarouselAi } from './carousel-ai.js';
 import { voiceSettings } from './personas.js';
 import { brandFor } from './library.js';
 import { placeInDeck } from '../public/required-phrases.js';
+import { requireSource } from './media-sources.js';
 
 const defaults = {
   format: 'portrait',
@@ -88,6 +89,13 @@ function slides(input, ctx) {
       ...(item.stock ? { stock: deckStock(ctx, item.stock.id) } : {}),
     };
   });
+}
+
+// New stock photos need the free-image source; photos already in the saved deck stay.
+function checkNewStock(ctx, deck, saved = []) {
+  const kept = saved.map((s) => s.stock?.id).filter(Boolean);
+  if (deck.slides.some((s) => s.stock && !kept.includes(s.stock.id)))
+    requireSource(ctx.db, ctx.workspaceId, 'stock');
 }
 
 function parseDeck(input, ctx) {
@@ -192,6 +200,7 @@ export async function handleCarousels(ctx) {
     if (['ai-tools', 'slide-image', 'extract-template'].includes(id)) {
       if (method !== (id === 'ai-tools' ? 'GET' : 'POST'))
         throw new InputError('허용하지 않는 요청입니다.', 405);
+      if (id === 'slide-image') requireSource(db, workspaceId, 'ai');
       send(id === 'ai-tools' ? 200 : 201, await carouselAi(ctx, id));
     } else if (id === 'export-video' || id === 'export-copy') {
       if (method !== 'POST') throw new InputError('허용하지 않는 요청입니다.', 405);
@@ -242,6 +251,7 @@ export async function handleCarousels(ctx) {
       );
     } else if (!id && method === 'POST') {
       const deck = parseDeck(body, ctx);
+      checkNewStock(ctx, deck);
       const requestId =
         body.requestId === undefined ? null : string(body.requestId, 100, '요청 ID', true);
       const saved = transaction(db, () => {
@@ -305,6 +315,7 @@ export async function handleCarousels(ctx) {
           send(200, { deleted: id });
         } else {
           const deck = parseDeck(body, ctx);
+          checkNewStock(ctx, deck, JSON.parse(row.slides));
           const updatedAt = new Date().toISOString();
           const updated = db
             .prepare(

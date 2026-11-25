@@ -23,7 +23,13 @@ export function initPersonas(db) {
   if (!db.prepare('PRAGMA table_info(voice_settings)').all().some((c) => c.name === 'rules'))
     db.exec("ALTER TABLE voice_settings ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'");
 }
-const emptyRules = () => ({ nouns: [], confusables: [], company: { homepage: '', intro: '' }, phrases: [] });
+const emptyRules = () => ({
+  nouns: [],
+  confusables: [],
+  company: { homepage: '', intro: '' },
+  phrases: [],
+  sources: { stock: true, ai: true },
+});
 const getPersona = (db, ws, id) =>
   db
     .prepare(
@@ -108,6 +114,10 @@ function brandRules(body, old) {
       })),
     };
   });
+  // Media sources: free stock photos and AI images. Off sources are hidden and blocked for new use.
+  const sources = body.sources === undefined ? old.sources : body.sources;
+  if (!sources || typeof sources.stock !== 'boolean' || typeof sources.ai !== 'boolean')
+    fail(400, '소재 출처 설정을 확인하세요.');
   const company = body.company === undefined ? old.company : body.company;
   if (!company || typeof company !== 'object') fail(400, '회사 사실을 확인하세요.');
   const homepage = optional(company.homepage, '공식 홈페이지 주소', 300);
@@ -124,7 +134,7 @@ function brandRules(body, old) {
         fail(400, '헷갈리기 쉬운 이름에 적은 이름은 틀리기 쉬운 표기로 넣을 수 없습니다: ' + wrong);
       seen.push(wrong);
     }
-  return { nouns, confusables, company: { homepage, intro: optional(company.intro, '회사 소개', 2000) }, phrases };
+  return { nouns, confusables, company: { homepage, intro: optional(company.intro, '회사 소개', 2000) }, phrases, sources: { stock: sources.stock, ai: sources.ai } };
 }
 function values(input) {
   return {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { digest, fail, stringField, transaction } from './common.js';
 import { storeMedia } from './library.js';
+import { blockedMedia, sourcesOn } from './media-sources.js';
 
 const formats = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const hex = /^#[0-9a-f]{6}$/iu;
@@ -185,7 +186,12 @@ export async function carouselAi(ctx, action) {
       )
       .all(workspaceId)
       .map((t) => ({ ...t, style: JSON.parse(t.style) }));
-    return { ...settings(ctx), templates };
+    return {
+      ...settings(ctx),
+      templates,
+      sources: sourcesOn(db, workspaceId),
+      blockedMedia: blockedMedia(db, workspaceId),
+    };
   }
   const generation = action === 'slide-image';
   const kind = generation ? 'IMAGE' : 'VISION';

@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fail, stringField, transaction } from './common.js';
+import { blockedMedia, checkNewMedia } from './media-sources.js';
 
 const execute = promisify(execFile);
 const voices = ['alloy', 'echo', 'nova', 'onyx', 'shimmer'];
@@ -151,6 +152,9 @@ export function sceneRoute(ctx) {
         "SELECT id,name FROM media WHERE workspace_id=? AND mime IN ('image/jpeg','image/png','image/webp') AND size<=? ORDER BY created DESC",
       )
       .all(workspaceId, 16 * 1024 * 1024);
+    // Images from a source turned off in the brand rules stay in saved scenes but cannot be added.
+    const blocked = new Set(blockedMedia(db, workspaceId));
+    for (const image of images) image.blocked = blocked.has(image.id);
     send(200, { managedCredits:!!videoPlan(ctx)?.enrolled,projects, jobs, images, voices, canNarrate: Boolean(ttsConfig(ctx.env)) });
     return true;
   }
@@ -163,6 +167,7 @@ export function sceneRoute(ctx) {
       if (old) return getProject(ctx, old.id);
       const p = normalize(ctx),
         id = randomUUID();
+      checkNewMedia(db, workspaceId, JSON.parse(p.scenes).map((s) => s.imageId));
       db.prepare('INSERT INTO video_projects VALUES(?,?,?,?,?,?,1,?)').run(
         id,
         workspaceId,
@@ -194,6 +199,12 @@ export function sceneRoute(ctx) {
     }
     if (!match[2] && method === 'PUT') {
       const v = normalize(ctx);
+      checkNewMedia(
+        db,
+        workspaceId,
+        JSON.parse(v.scenes).map((s) => s.imageId),
+        p.scenes.map((s) => s.imageId),
+      );
       if (p.title === v.title && p.voice === v.voice && JSON.stringify(p.scenes) === v.scenes) {
         send(200, p);
         return true;
