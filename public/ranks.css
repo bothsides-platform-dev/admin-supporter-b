@@ -1,0 +1,251 @@
+.rk {
+  display: grid;
+  gap: 18px;
+  color: var(--ink);
+}
+.rk h1,
+.rk h2,
+.rk p {
+  margin: 0;
+}
+.rk h1 {
+  font-size: clamp(1.7rem, 3vw, 2.4rem);
+  letter-spacing: -0.05em;
+}
+.rk h2 {
+  font-size: 1.12rem;
+}
+.rk h2 small,
+.rk td small {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.rk-header,
+.rk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.rk-header {
+  justify-content: space-between;
+}
+.rk-panel,
+.rk-info {
+  border: 1px solid var(--line);
+  background: var(--paper, white);
+  padding: 20px;
+  border-radius: 12px;
+}
+.rk-info {
+  background: #f0f4ef;
+}
+.rk-info p,
+.rk-panel > p {
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.55;
+  margin-top: 7px;
+}
+.rk-panel > .rk-actions {
+  margin-top: 16px;
+}
+.rk [data-error]:empty {
+  display: none;
+}
+.rk [data-error],
+.rk .rk-danger {
+  color: #953c36;
+}
+.rk button,
+.rk-file,
+.rk input,
+.rk textarea,
+.rk select {
+  font: inherit;
+  font-size: 0.88rem;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 11px;
+  background: var(--paper, white);
+  box-sizing: border-box;
+}
+.rk button,
+.rk-file {
+  cursor: pointer;
+}
+.rk button.rk-main {
+  background: var(--brand, #245d50);
+  color: white;
+  border-color: var(--brand, #245d50);
+}
+.rk button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.rk :is(button, input, select, textarea):focus-visible,
+.rk-file:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.rk .rk-file {
+  position: relative;
+}
+.rk-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.rk-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+}
+.rk-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.rk-fields label input,
+.rk-fields label select,
+.rk-fields label textarea {
+  width: 100%;
+  color: var(--ink);
+}
+.rk-wide {
+  grid-column: 1/-1;
+}
+.rk-scroll {
+  width: 100%;
+  overflow: auto;
+  margin-top: 12px;
+}
+.rk table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+  font-size: 0.88rem;
+}
+.rk th,
+.rk td {
+  text-align: start;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.rk td {
+  min-width: 98px;
+}
+.rk td small {
+  display: block;
+  margin-top: 3px;
+}
+.rk td .rk-actions {
+  min-width: 152px;
+}
+.rk td button {
+  padding: 4px 7px;
+  font-size: 0.78rem;
+}
+.rk .rk-empty {
+  color: var(--muted);
+  margin-top: 20px;
+}
+@media (max-width: 620px) {
+  .rk-fields {
+    grid-template-columns: 1fr;
+  }
+  .rk-panel,
+  .rk-info {
+    padding: 14px;
+  }
+  .rk {
+    min-width: 0;
+  }
+}
+
+.rk-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 9px;
+  margin: 14px 0 10px;
+}
+.rk-tabs [role='group'] {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rk-tabs [role='group'] button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.rk-tabs [role='group'] button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper, white);
+}
+/* Grid children must shrink so wide tables scroll inside their panel. */
+.rk > * {
+  min-width: 0;
+}
+.rk-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin: 0 0 8px;
+}
+.rk-daily th[scope='row'] {
+  text-align: left;
+  font-weight: 400;
+}
+.rk-daily td {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.rk-daily .rk-today {
+  font-weight: 700;
+}
+.rk-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  background: #e6efe4;
+  color: #2d5a2a;
+}
+.rk-badge.rk-place {
+  background: #f3ecd9;
+  color: #6b5414;
+}
+.rk-badge.rk-shop {
+  background: #ebe6f5;
+  color: #4b3d7a;
+}
+.rk-badge.rk-cafe {
+  background: #e3eef4;
+  color: #245069;
+}
+.rk-none,
+.rk-out {
+  color: var(--muted);
+}
+.rk-out {
+  font-size: 0.78rem;
+}
+.rk-up {
+  color: #2f7a35;
+}
+.rk-down {
+  color: #b0413a;
+}
+.rk-daily td small {
+  display: inline;
+  margin: 0;
+}

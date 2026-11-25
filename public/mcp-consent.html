@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>앱 연결 승인 · 마케팅 워크스페이스</title>
+    <link rel="stylesheet" href="/mcp-consent.css" />
+    <script type="module" src="/mcp-consent.js"></script>
+  </head>
+  <body>
+    <main>
+      <p class="brand">마케팅 워크스페이스</p>
+      <h1>앱 연결 승인</h1>
+      <p id="app"></p>
+      <p id="message" role="status">요청을 확인하고 있습니다.</p>
+      <form id="login" hidden>
+        <label>이메일<input name="email" type="email" autocomplete="username" required /></label>
+        <label
+          >비밀번호<input name="password" type="password" autocomplete="current-password" required
+        /></label>
+        <button>로그인</button>
+      </form>
+      <form id="consent" hidden>
+        <p id="account"></p>
+        <label>연결할 워크스페이스<select name="workspaceId" required></select></label>
+        <fieldset>
+          <legend>허용할 권한</legend>
+          <div id="permissions"></div>
+        </fieldset>
+        <div class="actions">
+          <button>연결 승인</button><button type="button" id="deny">거절</button>
+        </div>
+      </form>
+    </main>
+  </body>
+</html>

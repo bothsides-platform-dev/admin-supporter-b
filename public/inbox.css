@@ -1,0 +1,154 @@
+.inbox-page {
+  max-width: 1220px;
+}
+.ib-controls,
+.ib-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+.ib-controls {
+  margin: 0.75rem 0;
+}
+.ib-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.ib-controls > span {
+  margin-right: 0.45rem;
+  color: #52625b;
+  font-size: 0.88rem;
+}
+.ib-filters {
+  margin: 1rem 0;
+}
+.ib-filters input,
+.ib-filters select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.ib-filters input {
+  flex: 1 1 13rem;
+}
+.ib-filters select {
+  flex: 0 1 auto;
+  max-width: 22rem;
+}
+.ib-info,
+.ib-status {
+  color: #50635a;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ib-status:empty {
+  display: none;
+}
+.ib-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.ib-list,
+.ib-detail {
+  border: 1px solid #d5ded7;
+  border-radius: 0.85rem;
+  background: white;
+  padding: 1rem;
+  min-width: 0;
+}
+.ib-list article {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid #e2e8e3;
+}
+.ib-list article:last-child {
+  border: 0;
+}
+.ib-list article > input {
+  margin-top: 0.7rem;
+  flex: 0 0 auto;
+}
+.ib-item {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  gap: 0.32rem;
+  border-color: transparent;
+  padding: 0.55rem;
+  overflow-wrap: anywhere;
+}
+.ib-item[aria-pressed='true'] {
+  border-color: #44725a;
+  background: #f0f5f1;
+}
+.ib-item strong {
+  white-space: pre-line;
+}
+.ib-byline,
+.ib-item small,
+.ib-history small,
+.ib-detail > small {
+  font-size: 0.79rem;
+  color: #53665b;
+}
+.ib-detail {
+  display: grid;
+  gap: 0.7rem;
+}
+.ib-detail h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.ib-detail blockquote {
+  margin: 0.2rem 0;
+  border-left: 3px solid #619779;
+  padding: 0.5rem 0.85rem;
+  background: #eff5ef;
+}
+.ib-detail p,
+.ib-history p {
+  white-space: pre-wrap;
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+.ib-detail > button {
+  justify-self: start;
+}
+.ib-history {
+  display: grid;
+  gap: 0.45rem;
+}
+.ib-history > div {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #dde4dd;
+  border-radius: 0.45rem;
+}
+.ib-candidates {
+  display: grid;
+  gap: 0.4rem;
+}
+.ib-candidates button {
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 820px) {
+  .ib-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ib-filters select {
+    max-width: 100%;
+  }
+}
+
+.engagement-form [hidden] {
+  display: none;
+}
