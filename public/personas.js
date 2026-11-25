@@ -439,10 +439,34 @@ export async function renderPersonas(root, ctx) {
       );
       return;
     }
+    // Another workspace's rules fill this form; they apply only after 규칙 저장.
+    const importer = el('div', { className: 'actions' });
+    ctx.api('/api/session').then((session) => {
+      const others = session.workspaces.filter((w) => w.id !== ctx.workspaceId && w.role !== 'client');
+      if (!others.length || !importer.isConnected) return;
+      const from = select('importFrom', others.map((w) => [w.id, w.name]));
+      from.setAttribute('aria-label', '가져올 워크스페이스');
+      importer.append(
+        from,
+        actionButton(
+          '다른 워크스페이스에서 가져오기',
+          async () => {
+            const has = original.terms.length || original.nouns.length || original.phrases.length || original.confusables.length;
+            if (has && !window.confirm('지금 규칙 대신 가져온 규칙으로 채울까요? 저장해야 적용됩니다.')) return;
+            const imported = await ctx.api('/api/personas/import?workspace=' + encodeURIComponent(from.value));
+            state.settings = { ...imported, version: original.version };
+            await show();
+            ctx.notify('가져온 규칙을 확인하고 규칙 저장을 누르세요.');
+          },
+          ctx.notify,
+        ),
+      );
+    });
     content.append(
       panel(
         el('h2', {}, '브랜드 규칙'),
         muted('저장한 뒤 새로 만드는 AI 결과부터 적용합니다. 틀리기 쉬운 표기는 AI 결과와 음성 전사 자막에서 정식 표기로 바꿉니다.'),
+        importer,
         form(
           '규칙 저장',
           [

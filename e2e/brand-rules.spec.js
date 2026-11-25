@@ -97,6 +97,27 @@ test('proper nouns, confusable names and company facts are saved and rejected wh
       '브랜드 규칙에서 AI 생성 출처를 꺼서 이미지를 만들 수 없습니다.',
     );
     await expect(page.getByRole('button', { name: '현재 장 이미지 생성' })).toBeHidden();
+
+    // Rules from another workspace fill the form, and apply only after saving.
+    const user = (await (await page.request.get(url + '/api/session')).json()).user.id;
+    app.db.prepare("INSERT INTO workspaces VALUES('second','둘째 브랜드')").run();
+    app.db.prepare("INSERT INTO members VALUES('second',?,'owner')").run(user);
+    app.db
+      .prepare("INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES('second','[]',?,1,?)")
+      .run(JSON.stringify(['과장 표현']), JSON.stringify({ phrases: [{ text: '둘째 고지', at: 'every', languages: [] }] }));
+    await page.goto(url + '/#personas');
+    await page.getByRole('button', { name: '브랜드 규칙' }).click();
+    await page.getByLabel('가져올 워크스페이스').selectOption({ label: '둘째 브랜드' });
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: '다른 워크스페이스에서 가져오기' }).click();
+    await expect(page.getByLabel('금칙어 (한 줄에 한 표현)')).toHaveValue('과장 표현');
+    await expect(page.getByLabel('문구', { exact: true })).toHaveValue('둘째 고지');
+    expect(JSON.parse(app.db.prepare("SELECT terms FROM voice_settings WHERE workspace_id<>'second'").get().terms)).toEqual([]);
+    await page.getByRole('button', { name: '규칙 저장' }).click();
+    await expect(page.getByText('브랜드 규칙을 저장했습니다.')).toBeVisible();
+    expect(JSON.parse(app.db.prepare("SELECT terms FROM voice_settings WHERE workspace_id<>'second'").get().terms)).toEqual([
+      '과장 표현',
+    ]);
   } finally {
     app.server.closeAllConnections();
     await new Promise((r) => app.server.close(r));

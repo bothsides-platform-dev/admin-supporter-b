@@ -145,3 +145,55 @@ test('turned-off AI images cannot be generated or added, and are hidden from the
   );
   assert.equal((await call('/api/personas/settings', { version: 1, terms: [], locales: [], sources: { stock: 'yes' } }, 'PUT')).status, 400);
 });
+
+test('brand rules can be read from another workspace the person edits, but not from others', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'rule-import-'));
+  const app = createApp({
+    dataDir: dir,
+    origin: 'http://127.0.0.1:0',
+    env: {},
+    request: async () => {
+      throw Error('No external request is expected');
+    },
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    app.close();
+    await rm(dir, { force: true, recursive: true });
+  });
+  const reg = await fetch(origin + '/api/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'importer', email: 'import@rules.test', password: 'rule import test' }),
+  });
+  const cookie = reg.headers.get('set-cookie').split(';')[0];
+  const session = await (await fetch(origin + '/api/session', { headers: { cookie } })).json();
+  const [ws, user] = [session.workspaces[0].id, session.user.id];
+  for (const [id, role] of [
+    ['second', 'admin'],
+    ['viewer', 'client'],
+    ['foreign', null],
+  ]) {
+    app.db.prepare('INSERT INTO workspaces VALUES(?,?)').run(id, id);
+    if (role) app.db.prepare('INSERT INTO members VALUES(?,?,?)').run(id, user, role);
+    app.db
+      .prepare("INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES(?,'[]',?,3,?)")
+      .run(id, JSON.stringify(['최저가']), JSON.stringify({ phrases: [{ text: '광고', at: 'every', languages: [] }] }));
+  }
+  const read = (from) =>
+    fetch(origin + '/api/personas/import?workspace=' + from, { headers: { cookie, 'x-workspace-id': ws } });
+  const second = await read('second');
+  assert.equal(second.status, 200);
+  const rules = await second.json();
+  assert.deepEqual(rules.terms, ['최저가']);
+  assert.deepEqual(rules.phrases, [{ text: '광고', at: 'every', languages: [] }]);
+  assert.equal(rules.version, undefined);
+  assert.equal((await read('viewer')).status, 404);
+  assert.equal((await read('foreign')).status, 404);
+  // Reading does not change the current workspace.
+  const own = await (await fetch(origin + '/api/personas', { headers: { cookie, 'x-workspace-id': ws } })).json();
+  assert.deepEqual(own.settings.terms, []);
+});

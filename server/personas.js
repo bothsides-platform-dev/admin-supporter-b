@@ -317,6 +317,16 @@ export async function handlePersonas(ctx) {
     );
   else if (id === 'analyze' && method === 'POST') send(200, await analyze(ctx));
   else if (id === 'best' && method === 'GET') send(200, bestContent(ctx));
+  else if (id === 'import' && method === 'GET') {
+    // Fills the form with another workspace's rules; nothing changes until the person saves.
+    const from = stringField(ctx.url.searchParams.get('workspace') ?? '', '워크스페이스', 128);
+    const member = db
+      .prepare('SELECT role FROM members WHERE workspace_id=? AND user_id=?')
+      .get(from, ctx.user?.id);
+    if (!member || member.role === 'client') fail(404, '가져올 워크스페이스를 찾을 수 없습니다.');
+    const { version: _version, ...rules } = voiceSettings(db, from);
+    send(200, rules);
+  }
   else if (id === 'remix' && method === 'POST') send(200, await remix(ctx));
   else if (!id && method === 'GET') {
     const personas = db
