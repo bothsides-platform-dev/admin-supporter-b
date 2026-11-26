@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { el, panel, heading, field, muted, form, actionButton, record, option } from './ui.js';
 
 function check(name, label, checked) {
@@ -138,7 +139,7 @@ export async function renderNotifications(root, { api, workspace, notify }) {
             const permission = await Notification.requestPermission();
             if (permission !== 'granted')
               throw new Error('브라우저의 사이트 설정에서 알림을 허용해 주세요.');
-            await navigator.serviceWorker.register('/sw.js', { type: 'module' });
+            await navigator.serviceWorker.register(appPath('/sw.js'), { type: 'module' });
             const reg = await navigator.serviceWorker.ready;
             const sub =
               (await reg.pushManager.getSubscription()) ||

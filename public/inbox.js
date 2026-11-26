@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { el, heading, button, field, option, muted } from './ui.js';
 
 const names = {
@@ -396,7 +397,7 @@ export async function renderInbox(root, ctx) {
       const params = filters();
       params.set('workspace', workspaceId);
       params.delete('page');
-      exportLink.href = '/api/inbox/export?' + params;
+      exportLink.href = appPath('/api/inbox/export?') + params;
       start.disabled = !data.configured;
       stop.hidden = !data.enabled;
       const last = Math.max(0, ...data.sources.map((s) => s.synced || 0));

@@ -614,6 +614,22 @@ function retimeSubtitles(subtitles, keep) {
   }
   return toSrt(result);
 }
+function retainedAudioFilter(keep) {
+  // At 48 kHz each 30 fps video frame spans exactly 1,600 audio samples.
+  const sampleRate = 48000;
+  const inputs = keep.map((_, i) => `[audio${i}]`);
+  const outputs = keep.map((_, i) => `[part${i}]`);
+  const trims = keep.map(([start, end], i) => {
+    const first = Math.round(start * sampleRate);
+    const last = Math.round(end * sampleRate);
+    return `${inputs[i]}atrim=start_sample=${first}:end_sample=${last},asetpts=N/SR/TB${outputs[i]}`;
+  });
+  return [
+    `aresample=${sampleRate},asplit=${keep.length}${inputs.join('')}`,
+    ...trims,
+    `${outputs.join('')}concat=n=${keep.length}:v=0:a=1`,
+  ].join(';');
+}
 function transcode(path, output, job, stream, keep, progress, signal) {
   const [w, h] = formats.get(job.aspect);
   const scale =
@@ -650,18 +666,15 @@ function transcode(path, output, job, stream, keep, progress, signal) {
   if (job.subtitles) args.push('-f', 'srt', '-protocol_whitelist', 'pipe', '-i', 'pipe:0');
   const duration = keep ? keep.reduce((sum, [s, e]) => sum + e - s, 0) : job.end - job.start;
   args.push('-t', String(duration), '-map', '0:' + stream, '-map', '0:a:0?');
-  // Compare integer frame indexes so decimal rounding cannot lose a frame at every cut.
-  const selector = (rate) =>
-    keep
-      .map(
-        ([s, e]) => 'gte(n,' + Math.ceil(s * rate - 1e-8) + ')*lt(n,' + Math.ceil(e * rate - 1e-8) + ')',
-      )
+  const videoFilters = ['fps=30'];
+  if (keep) {
+    // Compare integer frame indexes so decimal rounding cannot lose a frame at every cut.
+    const retainedFrames = keep
+      .map(([s, e]) => `gte(n,${Math.ceil(s * 30 - 1e-8)})*lt(n,${Math.ceil(e * 30 - 1e-8)})`)
       .join('+');
-  if (keep)
-    args.push(
-      '-af',
-      "aresample=48000,asetnsamples=n=160:p=0,aselect='" + selector(300) + "',asetpts=N/SR/TB",
-    );
+    videoFilters.push(`select='${retainedFrames}'`, 'setpts=N/(30*TB)');
+    args.push('-af', retainedAudioFilter(keep));
+  }
   if (job.subtitles) args.push('-map', '1:s:0', '-c:s', 'mov_text', '-disposition:s:0', 'default');
   args.push(
     '-map_metadata',
@@ -669,12 +682,7 @@ function transcode(path, output, job, stream, keep, progress, signal) {
     '-map_chapters',
     '-1',
     '-vf',
-    'fps=30,' +
-      (keep ? "select='" + selector(30) + "',setpts=N/(30*TB)," : '') +
-      scale +
-      ',' +
-      framing +
-      ',setsar=1',
+    [...videoFilters, scale, framing, 'setsar=1'].join(','),
     '-threads',
     '2',
     '-c:v',
@@ -954,7 +962,7 @@ export async function handleVideos(ctx) {
       .map((source) => ({
         ...source,
         previewUrl:
-          '/api/videos/preview/' +
+          (ctx.basePath || '') + '/api/videos/preview/' +
           encodeURIComponent(source.id) +
           '?workspace=' +
           encodeURIComponent(workspaceId),

@@ -1,6 +1,6 @@
 import { billingAllows } from './billing-store.js';
 import { randomUUID } from 'node:crypto';
-import { transaction } from './common.js';
+import { publicBase, transaction } from './common.js';
 import { emailRequest } from './engagement-mail.js';
 import { metaGraph } from './meta.js';
 import {
@@ -14,7 +14,7 @@ import {
   enqueue,
 } from './engagement-store.js';
 
-function outbound(a, origin) {
+function outbound(a, baseUrl) {
   const comment = encodeURIComponent(a.remote),
     channel = a.channel,
     payload = JSON.parse(a.payload);
@@ -44,7 +44,7 @@ function outbound(a, origin) {
               buttons: [
                 {
                   type: 'web_url',
-                  url: payload.trackLink ? new URL('/r/message/' + a.id, origin).href : payload.link,
+                  url: payload.trackLink ? baseUrl + '/r/message/' + a.id : payload.link,
                   title: payload.title,
                 },
               ],
@@ -139,7 +139,7 @@ export async function runEngagementQueue(ctx) {
         url = 'https://www.googleapis.com/youtube/v3/comments?part=snippet';
         body = { snippet: { parentId: claim.remote, textOriginal: JSON.parse(claim.payload).text } };
       } else {
-        const [path, fields] = outbound(claim, ctx.origin);
+        const [path, fields] = outbound(claim, publicBase(ctx));
         url = metaGraph + '/' + path;
         body = fields;
       }

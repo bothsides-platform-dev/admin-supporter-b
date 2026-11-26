@@ -2,7 +2,7 @@ import {initPostReviewMail,postMailRecipient,dueReviewMail} from './post-review-
 import { reviewMailRecipient } from './creative-reviews.js';
 import { ECDH, randomUUID } from 'node:crypto';
 import { generateRequestDetails } from 'web-push';
-import { digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
+import { publicBase, digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
 import { seal, unseal } from './social.js';
 import { validEmail } from './engagement-mail.js';
 
@@ -215,7 +215,7 @@ function syncProviders(db, env, now) {
   return starts;
 }
 function sharedMail(ctx) {
-  const { db, user, workspaceId, body, origin, env } = ctx;
+  const { db, user, workspaceId, body, env } = ctx;
   requireManager(ctx.role);
   const email = stringField(body.email ?? '', '공용 메일', 254, false).toLowerCase(),
     now = Date.now();
@@ -262,7 +262,7 @@ function sharedMail(ctx) {
       subject: '워크스페이스 공용 알림 주소 확인',
       text:
         '이 주소로 워크스페이스 알림을 받으려면 아래에서 확인해 주세요.\n' +
-        origin +
+        publicBase(ctx) +
         '/notifications/action?token=' +
         token,
     };
@@ -376,7 +376,7 @@ export function notificationLink(ctx) {
       message +
       '</h1>' +
       form +
-      '<p><a href="/">워크스페이스 열기</a></p></main></html>',
+      '<p><a href="' + (ctx.basePath || '') + '/">워크스페이스 열기</a></p></main></html>',
   );
   return true;
 }
@@ -510,7 +510,7 @@ function collect(ctx, now, starts) {
 }
 
 function structured(ctx, j, now, starts) {
-  const { db, env, origin, key } = ctx;
+  const { db, env, key } = ctx;
   if (j.kind === 'verify') {
     const data = unseal(j.payload, key);
     if (
@@ -540,7 +540,7 @@ function structured(ctx, j, now, starts) {
   if (!workspace) return null;
   const title = by.reconnect?'소셜 계정 재연결 필요':by.creative||by.post_review?'콘텐츠 검토·승인':by.fail ? '예약 게시 실패' : '새 댓글·DM 요약',
     view = by.reconnect?'accounts':by.creative||by.post_review?'approvals':by.fail ? 'posts' : by.dm && !by.comment ? 'engagement' : 'inbox';
-  const url = origin + '/?notificationWorkspace=' + encodeURIComponent(j.ws) + '#' + view;
+  const url = publicBase(ctx) + '/?notificationWorkspace=' + encodeURIComponent(j.ws) + '#' + view;
   const text = [
     by.reconnect && '계정을 다시 연결해야 합니다. '+(db.prepare('SELECT name FROM social_accounts WHERE id=? AND workspace_id=?').get(events[0].account,j.ws)?.name??''),
     ...events.filter(e=>e.kind==='post_review').map(e=>{
@@ -566,7 +566,7 @@ function structured(ctx, j, now, starts) {
     if (j.user && !by.fail && !by.reconnect && !by.post_review && !by.creative) {
       const token = opaque();
       db.prepare('INSERT INTO notice_links VALUES(?,?,?)').run(digest(token), j.user, now + 90 * day);
-      content += '\n\n개인 이메일 요약 수신 거부\n' + origin + '/notifications/action?token=' + token;
+      content += '\n\n개인 이메일 요약 수신 거부\n' + publicBase(ctx) + '/notifications/action?token=' + token;
     }
     body = { from: mailFrom(env), to: [j.dest], subject: '[' + workspace + '] ' + title, text: content };
   }

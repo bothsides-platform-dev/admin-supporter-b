@@ -225,6 +225,9 @@ label.field,
 .side-bottom {
   margin-top: auto;
 }
+.side-bottom a {
+  color: #d8e1da;
+}
 .side-bottom button {
   background: transparent;
   color: #d8e1da;

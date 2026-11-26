@@ -3,7 +3,7 @@ import { disclosedTarget } from '../public/coupang.js';
 import { refundFailedX } from './billing-x.js';
 import { billingAllows } from './billing-store.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
+import { publicBase, digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
 
 import { setTimeout as delay } from 'node:timers/promises';
 import { metaProviders, metaProfiles, metaTargetIssue, publishMeta } from './meta.js';
@@ -208,7 +208,7 @@ export async function callback(ctx, channel) {
   const fields = {
     grant_type: 'authorization_code',
     code,
-    redirect_uri: ctx.origin + '/oauth/' + channel + '/callback',
+    redirect_uri: publicBase(ctx) + '/oauth/' + channel + '/callback',
   };
   if (channel === 'x') fields.code_verifier = row.verifier;
   let data = await tokenExchange(ctx, channel, fields);
@@ -301,7 +301,7 @@ export async function callback(ctx, channel) {
   });
   ctx.res
     .writeHead(303, {
-      Location: row.dm_account ? '/#inbox' : row.link_id ? '/#connected' : '/#accounts',
+      Location: (ctx.basePath || '') + (row.dm_account ? '/#inbox' : row.link_id ? '/#connected' : '/#accounts'),
     })
     .end();
 }
@@ -388,7 +388,7 @@ function startOAuth(ctx, channel, workspaceId, session, linkId) {
       : '';
   url.search = new URLSearchParams({
     client_id: c.id,
-    redirect_uri: ctx.origin + '/oauth/' + channel + '/callback',
+    redirect_uri: publicBase(ctx) + '/oauth/' + channel + '/callback',
     scope: dmAccount
       ? 'tweet.read users.read dm.read dm.write offline.access'
       : messagingScope
@@ -434,7 +434,7 @@ export function publicConnect(ctx) {
       'Set-Cookie',
       'client_connect=' +
         browser +
-        '; HttpOnly; Path=/oauth/; SameSite=Lax; Max-Age=600' +
+        '; HttpOnly; Path=' + (ctx.basePath || '') + '/oauth/; SameSite=Lax; Max-Age=600' +
         (ctx.origin.startsWith('https:') ? '; Secure' : ''),
     );
     startOAuth(ctx, ctx.body.channel, row.workspace_id, digest(browser), row.id);
@@ -480,7 +480,7 @@ export async function socialRoute(ctx) {
       label,
       expires,
     );
-    send(201, { id, url: ctx.origin + '/#connect/' + token, expires });
+    send(201, { id, url: publicBase(ctx) + '/#connect/' + token, expires });
   } else if (pathname === '/api/client-links' && method === 'GET') {
     requireManager(ctx.role);
     send(

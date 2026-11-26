@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 const labels = { blog: '블로그', cafe: '카페', shop: '쇼핑', place: '플레이스' };
 const esc = (value) =>
   String(value ?? '').replace(
@@ -63,7 +64,7 @@ export async function renderRanks(root, ctx) {
     metric = 'rank';
   const $ = (selector) => root.querySelector(selector);
   const evidenceUrl = (id, params = {}) =>
-    '/api/ranks/evidence/' + id + '?' + new URLSearchParams({ ...params, workspace: ctx.workspaceId });
+    appPath('/api/ranks/evidence/') + id + '?' + new URLSearchParams({ ...params, workspace: ctx.workspaceId });
   const captureLink = (c) =>
     c?.hasCapture
       ? `<a href="${esc(evidenceUrl(c.id))}" target="_blank" rel="noopener">캡처 보기</a> · <a href="${esc(evidenceUrl(c.id, { download: '1' }))}" download>캡처 저장</a>`

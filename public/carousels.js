@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { approvedExport, reviewStates } from './creative-check.js';
 import { editionControls } from './creative-editions.js';
 import { mountCarouselAi } from './carousel-ai.js';
@@ -138,7 +139,7 @@ function loadImage(src) {
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('이미지를 읽을 수 없습니다. 다른 사진을 선택해 주세요.'));
     if (src.startsWith('https://')) img.crossOrigin = 'anonymous';
-    img.src = src;
+    img.src = src.startsWith('/api/media/') ? appPath(src) : src;
   });
 }
 
@@ -372,7 +373,7 @@ export async function exportDeck(deck, type, copy) {
     let canvas, blob;
     if (page) {
       const response = await fetch(
-        '/api/media/' +
+        appPath('/api/media/') +
           encodeURIComponent(page.id) +
           '/file?workspace=' +
           encodeURIComponent(deck.workspaceId) +

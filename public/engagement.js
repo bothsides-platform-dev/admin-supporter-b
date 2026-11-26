@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import {
   el,
   panel,
@@ -341,7 +342,7 @@ export async function renderEngagement(root, ctx) {
             'a',
             {
               className: 'button',
-              href: '/api/engagement/leads.csv?workspace=' + encodeURIComponent(ctx.workspaceId),
+              href: appPath('/api/engagement/leads.csv?workspace=') + encodeURIComponent(ctx.workspaceId),
               download: 'leads.csv',
             },
             '리드 CSV 다운로드',

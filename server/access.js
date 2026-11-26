@@ -1,7 +1,7 @@
 import { recordReferralSignup } from './affiliates.js';
 import { randomUUID, randomBytes, timingSafeEqual, scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
-import { opaque, digest, fail, requireManager, stringField, transaction } from './common.js';
+import { publicBase, opaque, digest, fail, requireManager, stringField, transaction } from './common.js';
 
 const derive = promisify(scrypt);
 const day = 86_400_000;
@@ -100,7 +100,8 @@ export async function authRoute(ctx) {
     send(200, {
       user: user || null,
       workspaces:workspaces.map(w=>w.role==='client'?{...w,rankAccess:clientRankAccess(db,w.id,user.id)}:w),
-      googleLogin: !!(ctx.env.GOOGLE_LOGIN_CLIENT_ID && ctx.env.GOOGLE_LOGIN_CLIENT_SECRET),
+      ...(ctx.basePath && { adminConsole: true }),
+      googleLogin: !ctx.basePath && !!(ctx.env.GOOGLE_LOGIN_CLIENT_ID && ctx.env.GOOGLE_LOGIN_CLIENT_SECRET),
     });
   } else if (pathname === '/api/logout' && method === 'POST') {
     if (session) db.prepare('DELETE FROM sessions WHERE hash=?').run(session);
@@ -205,7 +206,7 @@ export function selectWorkspace(ctx) {
 }
 
 export function teamRoute(ctx) {
-  const { pathname, method, workspaceId, db, role, body, send, origin } = ctx;
+  const { pathname, method, workspaceId, db, role, body, send } = ctx;
   if (
     !['/api/team', '/api/invites', '/api/keys'].some(
       (p) => pathname === p || pathname.startsWith(p + '/'),
@@ -244,7 +245,7 @@ export function teamRoute(ctx) {
       body.role,
       Date.now() + 7 * day,
     );
-    send(201, { url: origin + '/#invite/' + token });
+    send(201, { url: publicBase(ctx) + '/#invite/' + token });
   } else if (pathname === '/api/keys' && method === 'POST') {
     const name = stringField(body.name, 'API 키 이름', 80);
     const token = 'mw_' + opaque();

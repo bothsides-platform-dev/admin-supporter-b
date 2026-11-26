@@ -66,10 +66,13 @@ import { initPersonas, handlePersonas } from './personas.js';
 import { reviewLinkRoute } from './review-links.js';
 import { initAnalytics, handleAnalytics, runAnalyticsQueue } from './analytics.js';
 import { initCompetitors, handleCompetitors, runCompetitorQueue } from './competitors.js';
-import { createMcpHttp } from './mcp-http.js';
-import { fail } from './common.js';
+import { createMcpHttp, isMcpDiscovery } from './mcp-http.js';
+import { adminIdentity, adminPath } from './support-b-admin.js';
+import { fail, publicBase } from './common.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+// A 10 GiB long-form source can exceed Node's default five-minute request limit.
+export const uploadRequestTimeout = 2 * 60 * 60 * 1000;
 const types = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -113,6 +116,8 @@ function loadKey(dir) {
 
 export function createApp(options = {}) {
   const env = options.env || process.env;
+  const { verifyAdmin } = options;
+  const basePath = verifyAdmin ? adminPath : '';
   const dataDir = resolve(options.dataDir || env.DATA_DIR || 'data');
   mkdirSync(join(dataDir, 'media'), { recursive: true, mode: 0o700 });
   const db = options.db || new DatabaseSync(join(dataDir, 'workspace.sqlite'));
@@ -151,6 +156,7 @@ export function createApp(options = {}) {
     dataDir,
     env,
     origin,
+    basePath,
     request,
     key,
     stockDownload: options.stockDownload,
@@ -227,7 +233,7 @@ export function createApp(options = {}) {
     enforceBillingAccess(ctx);
     countExternalRequest(ctx);
     ctx.generate = (prompt) => generate(ctx, prompt);
-    ctx.validateSchedule = (input) => validateSchedule(db, input, origin, env);
+    ctx.validateSchedule = (input) => validateSchedule(db, input, publicBase(base), env);
     return meterBillingRoute(ctx, async (meteredCtx) => {
       for (const route of routes) if (await route(meteredCtx)) return;
       fail(404, '요청한 기능을 찾을 수 없습니다.');
@@ -259,8 +265,7 @@ export function createApp(options = {}) {
     return result;
   });
 
-  // A 10 GiB long-form source can take longer than Node’s default five-minute request limit.
-  const server = createServer({ requestTimeout: 2 * 60 * 60 * 1000 }, async (req, res) => {
+  async function handleRequest(req, res) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
@@ -274,10 +279,42 @@ export function createApp(options = {}) {
     };
     try {
       const url = new URL(req.url, origin);
+      if (basePath && !isMcpDiscovery(url.pathname, basePath)) {
+        if (url.pathname === basePath)
+          return res.writeHead(308, { Location: basePath + '/' + url.search }).end();
+        if (!url.pathname.startsWith(basePath + '/')) fail(404, '페이지를 찾을 수 없습니다.');
+        url.pathname = url.pathname.slice(basePath.length);
+      }
       const pathname = url.pathname,
         method = req.method;
+      const api = pathname.startsWith('/api/') || pathname.startsWith('/oauth/');
+      if (api && !['HEAD', 'GET'].includes(method) &&
+          ((req.headers.origin && req.headers.origin !== origin) || req.headers['sec-fetch-site'] === 'cross-site'))
+        fail(403, '요청 출처를 확인해 주세요.');
+      let admin;
+      if (verifyAdmin) {
+        if (/^\/api\/(?:register|login|logout|profile\/(?:password|removal))(?:\/|$)/.test(pathname) ||
+            pathname === '/oauth/login/google')
+          fail(403, '계정과 로그인은 서포트비 관리자 콘솔에서 관리합니다.');
+        const document = pathname === '/' || pathname === '/index.html' ||
+          /^\/mcp\/consent\/[\w-]+$/.test(pathname) || pathname.startsWith('/oauth/');
+        const usesAdmin = document || pathname.startsWith('/mcp/consent/') ||
+          /^\/mcp\/connections(?:\/|$)/.test(pathname) ||
+          (pathname.startsWith('/api/') && !req.headers.authorization);
+        if (usesAdmin) {
+          try {
+            admin = await adminIdentity(base, verifyAdmin, req);
+          } catch (error) {
+            if (error.signIn && document && method === 'GET') {
+              const query = new URLSearchParams({ callbackUrl: basePath + pathname + url.search });
+              return res.writeHead(302, { Location: error.signIn + '?' + query }).end();
+            }
+            throw error;
+          }
+        }
+      }
       if (pathname.startsWith('/r/affiliate/')) return affiliateVisit({ ...base, req, res, url });
-      if (mcp(req, res, pathname)) return;
+      if (mcp(req, res, pathname, admin)) return;
       if (pathname === '/webhooks/stripe' && method === 'POST')
         return await billingWebhook({ ...base, req, res });
       if (pathname === '/notifications/action' && notificationLink({ ...base, req, res, url })) return;
@@ -287,13 +324,7 @@ export function createApp(options = {}) {
       if (webhook) return await metaWebhook({ ...base, req, res, url }, webhook[1]);
       if (pathname.startsWith('/publish-media/'))
         return await servePublishMedia({ ...base, req, res, url, method });
-      if (pathname.startsWith('/api/') || pathname.startsWith('/oauth/')) {
-        if (
-          !['HEAD', 'GET'].includes(method) &&
-          ((req.headers.origin && req.headers.origin !== origin) ||
-            req.headers['sec-fetch-site'] === 'cross-site')
-        )
-          fail(403, '요청 출처를 확인해 주세요.');
+      if (api) {
         if (
           pathname === '/api/login' ||
           pathname === '/api/register' ||
@@ -305,7 +336,7 @@ export function createApp(options = {}) {
             req.socket.remoteAddress + ':' + (pathname.startsWith('/api/tools/') ? 'tools' : 'auth'),
           );
         const ctx = { ...base, req, res, send, url, method, pathname, body: {} };
-        Object.assign(ctx, identify(ctx));
+        Object.assign(ctx, admin || identify(ctx));
         if (
           /^\/oauth\/(threads|linkedin|x|facebook|instagram|youtube|tiktok)\/callback$/.test(pathname) &&
           method === 'GET'
@@ -363,7 +394,8 @@ export function createApp(options = {}) {
       if (!err.status) console.error('Request failed:', err.code || err.name);
       send(err.status || 500, { error: err.status ? err.message : '요청을 완료할 수 없습니다.' });
     }
-  });
+  }
+  const server = options.httpServer || createServer({ requestTimeout: uploadRequestTimeout }, handleRequest);
   server.once('listening', () => {
     const bound = new URL(origin);
     if (bound.port === '0') {
@@ -373,6 +405,7 @@ export function createApp(options = {}) {
   });
   return {
     server,
+    handleRequest,
     db,
     maintainTokens: () => maintainThreadsTokens(base),
     reconcileVideo: () => reconcileVideoDelivery(base, base.accountToken),

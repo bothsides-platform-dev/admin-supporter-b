@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { coupangModes } from './coupang.js';
 import {
   el,
@@ -635,7 +636,7 @@ export async function renderSettings(root, ctx) {
   grid.append(
     panel(
       el('h2', {}, '연결한 AI 앱'),
-      muted('원격 MCP 주소: ' + location.origin + '/mcp'),
+      muted('원격 MCP 주소: ' + location.origin + appPath('/mcp')),
       ...(grants.length
         ? grants.map((g) =>
             record(

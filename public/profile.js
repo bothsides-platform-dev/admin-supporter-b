@@ -38,6 +38,10 @@ export async function renderProfile(root, ctx) {
       },
     ),
   );
+  if (ctx.adminConsole) {
+    root.replaceChildren(heading('내 계정'), info);
+    return;
+  }
   const passwords = panel(el('h2', {}, p.hasPassword ? '비밀번호 변경' : '이메일 로그인 추가'));
   if (p.hasPassword || p.recent) {
     passwords.append(

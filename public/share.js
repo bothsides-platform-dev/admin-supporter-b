@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { shareStore } from './share-store.js';
 import { el, panel, heading, field, form, button, muted, actionButton } from './ui.js';
 
@@ -20,7 +21,7 @@ export async function renderShare(root, ctx, key) {
   });
   async function done() {
     if (key) await shareStore('delete', key);
-    history.replaceState(null, '', '/#ideas');
+    history.replaceState(null, '', appPath('/#ideas'));
     await ctx.reload();
   }
   root.append(

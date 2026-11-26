@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { editionName } from './creative-editions.js';
 import { actionButton, el, field, muted, panel } from './ui.js';
 import { drawSlide, exportDeck } from './carousels.js';
@@ -123,7 +124,7 @@ export function creativeCard(item, ctx, reload, selected, batch) {
                   saveFile(blob, cur.asset.title + '.' + (type === 'pdf' ? 'pdf' : 'zip'));
                 } else if (type === 'MP4') ctx.downloadMedia(item.asset, cur.asset.title + '.mp4');
                 else {
-                  const response = await fetch('/api/videos/exports/' + item.asset, {
+                  const response = await fetch(appPath('/api/videos/exports/' + item.asset), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': ctx.workspace.id },
                     body: JSON.stringify({ ...cur.details, platform: item.variant }),
