@@ -4,7 +4,7 @@
 
 ## 로컬 실행
 
-Node.js 22.23.4 이상인 22.x 또는 Node.js 24 이상과 pnpm이 필요합니다. FFmpeg와 FFprobe가 PATH에 있으면 숏폼 MP4 렌더를 사용할 수 있습니다.
+Node.js 22.23.4 이상인 22.x 또는 Node.js 24 이상과 pnpm이 필요합니다. 숏폼 MP4 렌더에는 `scale` 필터의 `reset_sar`를 지원하는 FFmpeg(예: 8.x)와 FFprobe가 필요합니다.
 
 ```sh
 rtk proxy pnpm install --frozen-lockfile
