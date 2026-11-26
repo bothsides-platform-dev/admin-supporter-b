@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createMcpExpressApp } from '@modelcontextprotocol/sdk/server/express.js';
-import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { createOAuthMetadata, mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import {
   InvalidClientMetadataError,
@@ -21,7 +21,11 @@ const read = 'workspace.read';
 const write = 'workspace.write';
 const scopesSupported = [read, write];
 const now = () => Math.floor(Date.now() / 1000);
-const protectedMetadata = '/.well-known/oauth-protected-resource/mcp';
+const authorizationMetadata = '/.well-known/oauth-authorization-server';
+const resourceMetadata = '/.well-known/oauth-protected-resource';
+export function isMcpDiscovery(pathname, basePath) {
+  return pathname === authorizationMetadata + basePath || pathname === resourceMetadata + basePath + '/mcp';
+}
 const consentHtml = fileURLToPath(new URL('../public/mcp-consent.html', import.meta.url));
 const routes = new Set([
   '/mcp',
@@ -29,8 +33,6 @@ const routes = new Set([
   '/token',
   '/register',
   '/revoke',
-  protectedMetadata,
-  '/.well-known/oauth-authorization-server',
   '/mcp/connections',
 ]);
 
@@ -74,9 +76,9 @@ function checkScopes(scopes, allowed = scopesSupported) {
   return [...new Set(scopes)];
 }
 
-function buildApp({ db, origin, key, env = {} }, dispatch) {
-  const issuer = new URL(origin);
-  const resource = new URL('/mcp', issuer);
+function buildApp({ db, origin, basePath = '', key, env = {} }, dispatch) {
+  const issuer = new URL(origin + basePath);
+  const resource = new URL(basePath + '/mcp', issuer);
   const app = createMcpExpressApp({ allowedHosts: [issuer.hostname] });
   const allowedOrigins = new Set([issuer.origin]);
   for (const item of (env.MCP_ALLOWED_ORIGINS || '').split(',')) {
@@ -161,7 +163,7 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
         throw new InvalidRequestError('PKCE 또는 state 값을 확인해 주세요.');
       const id = opaque(),
         proof = opaque(),
-        path = '/mcp/consent/' + id;
+        path = basePath + '/mcp/consent/' + id;
       transaction(db, () => {
         db.prepare('DELETE FROM mcp_requests WHERE expires<=?').run(now());
         db.prepare('DELETE FROM mcp_codes WHERE expires<=?').run(now());
@@ -286,7 +288,9 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
     },
   };
 
-  const session = (req) => identify({ db, req: { headers: { cookie: req.headers.cookie } } });
+  const session = (req) => basePath
+    ? req.marketingAdmin || {}
+    : identify({ db, req: { headers: { cookie: req.headers.cookie } } });
   function browserRequest(req) {
     const proof = req.headers.cookie?.match(/(?:^|;\s*)mcp_browser=([\w-]{43})(?:;|$)/)?.[1];
     const row =
@@ -318,15 +322,15 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
       return res.status(400).json({ error: 'invalid_request' });
     next();
   });
-  app.use(
-    mcpAuthRouter({
-      issuerUrl: issuer,
-      resourceServerUrl: resource,
-      provider,
-      scopesSupported,
-      resourceName: '마케팅 워크스페이스',
-    }),
-  );
+  const oauth = { issuerUrl: issuer, resourceServerUrl: resource, provider, scopesSupported, resourceName: '마케팅 워크스페이스' };
+  if (basePath) {
+    // The SDK mounts its handlers at root-relative paths. Advertise their public mount in discovery.
+    const metadata = createOAuthMetadata(oauth);
+    for (const field of ['authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint'])
+      metadata[field] = origin + basePath + new URL(metadata[field]).pathname;
+    app.get(authorizationMetadata + basePath, (_req, res) => res.set('Access-Control-Allow-Origin', '*').json(metadata));
+  }
+  app.use(mcpAuthRouter(oauth));
   app.use('/mcp/consent', (req, res, next) => {
     res.set(
       'Content-Security-Policy',
@@ -388,7 +392,7 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
     });
     if (row.state != null) redirect.searchParams.set('state', row.state);
     redirect.searchParams.set('iss', issuer.href);
-    res.clearCookie('mcp_browser', { path: '/mcp/consent/' + req.params.id });
+    res.clearCookie('mcp_browser', { path: basePath + '/mcp/consent/' + req.params.id });
     res.json({ redirect: redirect.href });
   });
   app.get('/mcp/connections', (req, res) => {
@@ -438,7 +442,7 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
     requireBearerAuth({
       verifier: provider,
       expectedResource: resource,
-      resourceMetadataUrl: issuer.origin + protectedMetadata,
+      resourceMetadataUrl: origin + resourceMetadata + resource.pathname,
     }),
     async (req, res) => {
       if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405);
@@ -471,14 +475,16 @@ function buildApp({ db, origin, key, env = {} }, dispatch) {
 export function createMcpHttp(base, dispatch) {
   init(base.db);
   let app;
-  return (req, res, pathname) => {
+  return (req, res, pathname, admin) => {
     if (
-      !routes.has(pathname) &&
+      !routes.has(pathname) && !isMcpDiscovery(pathname, base.basePath || '') &&
       !pathname.startsWith('/mcp/consent/') &&
       !pathname.startsWith('/mcp/connections/')
     )
       return false;
     app ||= buildApp(base, dispatch);
+    if (base.basePath) req.url = pathname + new URL(req.url, base.origin).search;
+    req.marketingAdmin = admin;
     app(req, res);
     return true;
   };

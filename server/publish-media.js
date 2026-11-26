@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { fail } from './common.js';
+import { publicBase, fail } from './common.js';
 
 const mimeTypes = {
   image: new Set(['image/jpeg', 'image/png', 'image/webp']),
@@ -17,7 +17,7 @@ function signature(key, id, workspace, expires) {
 
 export function issueMediaUrl(ctx, row) {
   const expires = String(Math.floor(Date.now() / 1000) + 86400);
-  const url = new URL('/publish-media/' + encodeURIComponent(row.id), ctx.origin);
+  const url = new URL(publicBase(ctx) + '/publish-media/' + encodeURIComponent(row.id));
   url.search = new URLSearchParams({
     w: row.workspace_id,
     expires,

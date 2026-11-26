@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { shareStore } from './share-store.js';
 
 self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
@@ -14,7 +15,7 @@ self.addEventListener('push', (event) =>
       if (!data?.user || !data.workspace || !['inbox', 'engagement', 'posts'].includes(data.view))
         return;
       try {
-        const r = await fetch('/api/session', { cache: 'no-store', credentials: 'same-origin' });
+        const r = await fetch(appPath('/api/session'), { cache: 'no-store', credentials: 'same-origin' });
         const session = await r.json();
         const membership = session.workspaces?.find((w) => w.id === data.workspace);
         if (
@@ -26,15 +27,15 @@ self.addEventListener('push', (event) =>
         await self.registration.showNotification(String(data.title), {
           body: String(data.body),
           tag: String(data.tag),
-          icon: '/icon-192.png',
+          icon: appPath('/icon-192.png'),
           data: {
-            path: '/?notificationWorkspace=' + encodeURIComponent(data.workspace) + '#' + data.view,
+            path: appPath('/?notificationWorkspace=') + encodeURIComponent(data.workspace) + '#' + data.view,
           },
         });
       } catch {
         await self.registration.showNotification('워크스페이스 알림', {
-          icon: '/icon-192.png',
-          data: { path: '/' },
+          icon: appPath('/icon-192.png'),
+          data: { path: appPath('/') },
         });
       }
     })(),
@@ -42,7 +43,7 @@ self.addEventListener('push', (event) =>
 );
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = new URL(event.notification.data?.path || '/', self.location.origin);
+  const target = new URL(event.notification.data?.path || appPath('/'), self.location.origin);
   if (target.origin === self.location.origin) event.waitUntil(self.clients.openWindow(target.href));
 });
 self.addEventListener('fetch', (event) => {
@@ -50,7 +51,7 @@ self.addEventListener('fetch', (event) => {
   if (
     event.request.method !== 'POST' ||
     url.origin !== self.location.origin ||
-    url.pathname !== '/share-target'
+    url.pathname !== appPath('/share-target')
   )
     return;
   event.respondWith(
@@ -63,7 +64,7 @@ self.addEventListener('fetch', (event) => {
         url: String(form.get('url') || ''),
         files: form.getAll('media').filter((f) => typeof f !== 'string'),
       });
-      return Response.redirect(url.origin + '/#share/' + key, 303);
+      return Response.redirect(url.origin + appPath('/#share/') + key, 303);
     })(),
   );
 });

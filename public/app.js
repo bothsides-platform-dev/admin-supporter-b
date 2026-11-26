@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { billingAttempt } from './billing-requests.js';
 import { el, field, form, panel, heading, link, muted, record, button, option } from './ui.js';
 import {
@@ -68,8 +69,9 @@ const groups = [
     ],
   ],
 ];
+const workspaceKey = appPath('/') === '/' ? 'workspace' : 'onair.workspace';
 let currentSession = { user: null, workspaces: [] },
-  selected = localStorage.getItem('workspace') || '',
+  selected = localStorage.getItem(workspaceKey) || '',
   authView = 'login',
   generation = 0,
   timer;
@@ -87,7 +89,7 @@ async function json(path, opts = {}, ws = selected) {
   }
   const attempt = await billingAttempt(path, opts, ws, currentSession?.user?.id);
   if (attempt) headers['Idempotency-Key'] = attempt.id;
-  const r = await fetch(path, init);
+  const r = await fetch(appPath(path), init);
   const result = await r.json();
   if (r.ok || (r.status < 500 && r.status !== 409)) attempt?.finish();
   if (!r.ok) throw new Error(result.error || '요청을 완료하지 못했습니다.');
@@ -107,7 +109,7 @@ async function loadSession() {
 }
 function select(id) {
   selected = id;
-  localStorage.setItem('workspace', id);
+  localStorage.setItem(workspaceKey, id);
 }
 function navigate(view) {
   const hash = '#' + view;
@@ -365,7 +367,7 @@ async function render() {
       el(
         'div',
         { className: 'side-bottom' },
-        button('로그아웃', async () => {
+        currentSession.adminConsole ? el('a', { href: '/' }, '관리자 콘솔로 돌아가기') : button('로그아웃', async () => {
           try {
             await json('/api/logout', { method: 'POST' });
             openingPost = null;
@@ -406,6 +408,7 @@ async function render() {
     api: (path, opts) => json(path, opts, ws),
     workspace,
     workspaceId: ws,
+    adminConsole: currentSession.adminConsole,
     notify,
     navigate,
     upload: (file, contentHash, purpose) =>
@@ -424,13 +427,13 @@ async function render() {
       ),
     downloadMedia: (id, name) => {
       const a = el('a', {
-        href: '/api/media/' + encodeURIComponent(id) + '/file?workspace=' + encodeURIComponent(ws),
+        href: appPath('/api/media/') + encodeURIComponent(id) + '/file?workspace=' + encodeURIComponent(ws),
         download: name,
       });
       a.click();
     },
     mediaUrl: (id) =>
-      '/api/media/' + encodeURIComponent(id) + '/preview?workspace=' + encodeURIComponent(ws),
+      appPath('/api/media/') + encodeURIComponent(id) + '/preview?workspace=' + encodeURIComponent(ws),
     openSource: (to, text) => {
       sourceHandoff = { to, ws, text };
       navigate(to);
@@ -498,7 +501,7 @@ async function render() {
 }
 window.addEventListener('hashchange', render);
 if ('serviceWorker' in navigator)
-  navigator.serviceWorker.register('/sw.js', { type: 'module' }).catch(() => {});
+  navigator.serviceWorker.register(appPath('/sw.js'), { type: 'module' }).catch(() => {});
 try {
   await loadSession();
   await render();

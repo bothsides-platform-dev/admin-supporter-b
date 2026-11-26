@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 import { approvedExport, reviewStates } from './creative-check.js';
 import { actionButton, button, el, field, form, option } from './ui.js';
 
@@ -17,7 +18,7 @@ export function openVideoExports(root, workspaceId, job, ctx) {
   if (duration) cover.max = String(Math.max(0, Math.ceil(duration * 1000 - 1) / 1000));
   const preview = el('video', {
     src:
-      '/api/videos/preview/' +
+      appPath('/api/videos/preview/') +
       encodeURIComponent(job.resultId) +
       '?workspace=' +
       encodeURIComponent(workspaceId),
@@ -29,7 +30,7 @@ export function openVideoExports(root, workspaceId, job, ctx) {
   async function download(path, filename, data) {
     const headers = { 'X-Workspace-Id': workspaceId };
     if (data) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, {
+    const response = await fetch(appPath(path), {
       method: data ? 'POST' : 'GET',
       headers,
       body: data ? JSON.stringify(data) : undefined,

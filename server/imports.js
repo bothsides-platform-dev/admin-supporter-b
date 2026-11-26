@@ -1,7 +1,7 @@
 import { supportedVideoSource } from './video-probe.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { digest, opaque, fail, stringField, transaction } from './common.js';
+import { publicBase, digest, opaque, fail, stringField, transaction } from './common.js';
 import { seal, unseal } from './social.js';
 import { storeMedia } from './library.js';
 import { fetchPublic } from './public-download.js';
@@ -57,7 +57,7 @@ function ready(ctx, p) {
   return Boolean(c.id && c.secret);
 }
 function redirect(ctx, p) {
-  return ctx.origin + '/oauth/import/' + p + '/callback';
+  return publicBase(ctx) + '/oauth/import/' + p + '/callback';
 }
 function listed(ctx, p) {
   return ctx.db
@@ -183,7 +183,7 @@ export async function importCallback(ctx, p) {
     DO UPDATE SET id=excluded.id,credentials=excluded.credentials`,
     )
     .run(ctx.user.id, p, randomUUID(), seal(value, ctx.key));
-  ctx.res.writeHead(303, { Location: '/#imports' }).end();
+  ctx.res.writeHead(303, { Location: (ctx.basePath || '') + '/#imports' }).end();
 }
 
 async function accessToken(ctx, p, connection) {

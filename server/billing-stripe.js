@@ -1,7 +1,7 @@
 import { affiliateInvoice, affiliateSubscription, firstReferral } from './affiliate-ledger.js';
 import { reconcileRefundEvent, recordTopup } from './billing-refunds.js';
 import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
-import { digest, fail, transaction } from './common.js';
+import { publicBase, digest, fail, transaction } from './common.js';
 import { catalog, active, addLot, monthlyCredits } from './billing-store.js';
 import {
   confirmUpgrade,
@@ -429,8 +429,8 @@ export async function checkout(ctx, b) {
     customer: customerId,
     ...(q.coupon ? { 'discounts[0][coupon]': q.coupon } : {}),
     client_reference_id: order.id,
-    success_url: ctx.origin + '/#billing',
-    cancel_url: ctx.origin + '/#billing',
+    success_url: publicBase(ctx) + '/#billing',
+    cancel_url: publicBase(ctx) + '/#billing',
     'metadata[order]': order.id,
     ...(spec.kind === 'subscription'
       ? { 'subscription_data[metadata][order]': order.id }
@@ -486,7 +486,7 @@ export async function manage(ctx, b, op) {
       'billing_portal/sessions',
       {
         customer: b.customer,
-        return_url: ctx.origin + '/#billing',
+        return_url: publicBase(ctx) + '/#billing',
         ...(ctx.env.STRIPE_PORTAL_CONFIGURATION
           ? { configuration: ctx.env.STRIPE_PORTAL_CONFIGURATION }
           : {}),

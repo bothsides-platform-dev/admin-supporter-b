@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { digest, fail, opaque, stringField, transaction } from './common.js';
+import { publicBase, digest, fail, opaque, stringField, transaction } from './common.js';
 import { seal, unseal } from './social.js';
 import { bindReferral, commissionState, referralDays } from './affiliate-ledger.js';
 
@@ -41,7 +41,7 @@ export function affiliateVisit(ctx) {
       'Set-Cookie',
       'referral=' +
         token +
-        '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' +
+        '; HttpOnly; Path=' + (ctx.basePath || '') + '/; SameSite=Lax; Max-Age=' +
         lifetime / 1000 +
         (origin.startsWith('https:') ? '; Secure' : ''),
     );
@@ -50,7 +50,7 @@ export function affiliateVisit(ctx) {
     .writeHead(302, {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
-      Location: url.searchParams.get('plan') === 'rank' ? '/?plan=rank#billing' : '/#billing',
+      Location: (ctx.basePath || '') + (url.searchParams.get('plan') === 'rank' ? '/?plan=rank#billing' : '/#billing'),
     })
     .end();
 }
@@ -103,7 +103,7 @@ function metrics(ctx, p) {
     .all(p.id);
   return {
     code: p.code,
-    base: ctx.origin + '/r/affiliate/' + p.code,
+    base: publicBase(ctx) + '/r/affiliate/' + p.code,
     visits,
     ...totals,
     paying: ledger.paying,

@@ -954,7 +954,7 @@ export async function handleVideos(ctx) {
       .map((source) => ({
         ...source,
         previewUrl:
-          '/api/videos/preview/' +
+          (ctx.basePath || '') + '/api/videos/preview/' +
           encodeURIComponent(source.id) +
           '?workspace=' +
           encodeURIComponent(workspaceId),

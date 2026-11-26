@@ -1,6 +1,6 @@
 import { clientRankAccess } from './access.js';
 import { randomUUID } from 'node:crypto';
-import { digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
+import { publicBase, digest, fail, opaque, requireManager, stringField, transaction } from './common.js';
 import { validEmail } from './engagement-mail.js';
 import { moveAccount, movePreview } from './team-move.js';
 
@@ -157,7 +157,7 @@ function issue(ctx, prior) {
     hash,
   );
   return {
-    url: ctx.origin + '/#invite/' + token,
+    url: publicBase(ctx) + '/#invite/' + token,
     id: db.prepare('SELECT id FROM team_invites WHERE hash=?').get(hash).id,
     expires,
   };

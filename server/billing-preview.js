@@ -91,7 +91,7 @@ export async function billingPreview(ctx, id, force = false) {
   if (!force && !mediaNeedsPreview(ctx, id) && !restricted) {
     ctx.res.writeHead(307, {
       Location:
-        '/api/media/' +
+        (ctx.basePath || '') + '/api/media/' +
         encodeURIComponent(id) +
         '/file?workspace=' +
         encodeURIComponent(ctx.workspaceId),

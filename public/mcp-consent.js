@@ -1,3 +1,4 @@
+import { appPath } from './app-path.js';
 const byId = (id) => document.getElementById(id);
 const login = byId('login'),
   consent = byId('consent'),
@@ -80,7 +81,7 @@ function action(form, fn) {
   };
 }
 login.onsubmit = action(login, async () => {
-  await request('/api/login', Object.fromEntries(new FormData(login)));
+  await request(appPath('/api/login'), Object.fromEntries(new FormData(login)));
   login.reset();
   await load();
 });

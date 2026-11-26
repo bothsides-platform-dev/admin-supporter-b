@@ -95,8 +95,10 @@ export function marketingMcp(api) {
 }
 
 export function remoteApi(origin, key) {
+  const base = new URL(origin);
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
   return async (path, method = 'GET', body) => {
-    const response = await fetch(new URL(path, origin), {
+    const response = await fetch(new URL('.' + path, base), {
       method,
       redirect: 'error',
       signal: AbortSignal.timeout(100000),
