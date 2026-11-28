@@ -67,3 +67,6 @@ next-env.d.ts
 
 # git worktrees
 .worktrees/
+
+# Python bytecode from the deploy script tests
+__pycache__/

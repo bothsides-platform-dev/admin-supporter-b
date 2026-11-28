@@ -1,4 +1,4 @@
-import type { AdminPermission } from './auth/permissions';
+import { hasPermission, type AdminPermission, type AdminRole } from './auth/permissions';
 /** 메뉴 옆에 대기 건수를 붙일 항목의 키. */
 export type AdminNavigationCountKey = 'review' | 'nameChange' | 'pgMembers';
 export type AdminNavigationCounts = Partial<Record<AdminNavigationCountKey, number>>;
@@ -35,3 +35,11 @@ export const ADMIN_NAVIGATION: { label: string; items: AdminNavigationItem[] }[]
     { href: '/passkeys', label: '내 패스키', permission: 'data.view' },
   ] },
 ];
+/** The menu one role sees. The console shell and the marketing workspace both draw it from here. */
+export function visibleNavigation(role: AdminRole, marketingEnabled: boolean) {
+  return ADMIN_NAVIGATION.map(group => ({
+    label: group.label,
+    items: group.items.filter(item => hasPermission({ role }, item.permission) &&
+      (item.permission !== 'marketing.manage' || marketingEnabled)),
+  }));
+}

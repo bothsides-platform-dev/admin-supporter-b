@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { isAbsolute, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
 const dev = process.argv.includes('--dev');
@@ -27,23 +27,34 @@ const handleAdmin = admin.getRequestHandler();
 
 // Next has now loaded the admin environment. The marketing providers get only
 // their own configuration and use the admin's public origin for callbacks.
-const toolDir = process.env.MARKETING_TOOL_DIR;
+// Its data directory turns the workspace on; the code ships in ./marketing.
+const dataDir = process.env.MARKETING_DATA_DIR;
 let marketing;
-if (toolDir) {
+if (dataDir) {
   try {
     const envFile = process.env.MARKETING_ENV_FILE;
-    if (!isAbsolute(toolDir) || (envFile && !isAbsolute(envFile)))
-      throw new Error('MARKETING_TOOL_DIR와 MARKETING_ENV_FILE에는 절대 경로가 필요합니다.');
-    const { mountMarketing } = await import(pathToFileURL(join(toolDir, 'server/embedded.js')).href);
+    if (!isAbsolute(dataDir) || (envFile && !isAbsolute(envFile)))
+      throw new Error('MARKETING_DATA_DIR와 MARKETING_ENV_FILE에는 절대 경로가 필요합니다.');
+    // A marketing module that fails to load must leave the admin console running.
+    const { mountMarketing } = await import('./marketing/server/embedded.js');
+    // Only this listener can ask; each route still checks the admin's login, second factor and permission.
+    const ask = (path, cookie) => fetch('http://127.0.0.1:' + server.address().port + path, {
+      headers: { cookie, 'x-admin-marketing-token': sessionKey },
+      redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
     marketing = mountMarketing({
       server,
-      dataDir: process.env.MARKETING_DATA_DIR,
+      dataDir,
       origin: process.env.AUTH_URL || process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
       env: envFile ? parseEnv(await readFile(envFile, 'utf8')) : {},
-      verifyAdmin: cookie => fetch('http://127.0.0.1:' + server.address().port + '/api/marketing/session', {
-        headers: { cookie, 'x-admin-marketing-token': sessionKey },
-        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      }),
+      verifyAdmin: cookie => ask('/api/marketing/session', cookie),
+      // The workspace wears the console's sidebar, colours and typeface.
+      shell: {
+        load: cookie => ask('/api/marketing/shell', cookie),
+        // Tailwind's @theme block holds the light tokens; a browser reads them from :root.
+        tokens: (await readFile(new URL('./styles/tokens.css', import.meta.url), 'utf8')).replace('@theme {', ':root {'),
+        font: fileURLToPath(new URL('./public/fonts/PretendardVariable.woff2', import.meta.url)),
+      },
     });
   } catch (error) {
     console.error('마케팅툴을 시작할 수 없습니다.', error.message);
@@ -56,7 +67,7 @@ const marketingPaths = new Set([
 server.on('request', async (req, res) => {
   try {
     const path = req.url.split('?', 1)[0];
-    if (toolDir && (path.startsWith('/marketing/') || marketingPaths.has(path))) {
+    if (dataDir && (path.startsWith('/marketing/') || marketingPaths.has(path))) {
       if (!marketing) {
         res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end('마케팅툴을 시작하지 못했습니다. 관리자 서버 로그를 확인해 주세요.');

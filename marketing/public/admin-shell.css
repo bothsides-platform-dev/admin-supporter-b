@@ -1,0 +1,301 @@
+/* The workspace inside the Support-B admin console. The server links this after
+   every workspace stylesheet, and only there. Colours and the typeface come from
+   the console's own tokens (admin-tokens.css), so both follow its light and dark themes. */
+@font-face {
+  font-family: 'Pretendard Variable';
+  src: url('./admin-font.woff2') format('woff2');
+  font-weight: 45 920;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  font: 14px/1.5 var(--font-sans);
+  letter-spacing: -0.011em;
+  --ink: var(--md-sys-color-on-surface);
+  --muted: var(--md-sys-color-on-surface-variant);
+  --line: var(--md-sys-color-outline-variant);
+  --line-strong: var(--md-sys-color-outline);
+  --brand: var(--md-sys-color-primary);
+  --on-brand: var(--md-sys-color-on-primary);
+  --paper: var(--md-sys-color-surface);
+  --wash: var(--md-sys-color-background);
+  --subtle: var(--md-sys-color-surface-container);
+  --accent: var(--md-sys-color-secondary-container);
+  --on-accent: var(--md-sys-color-on-secondary-container);
+  --focus: var(--md-sys-color-primary);
+  --inverse: var(--md-sys-color-inverse-surface);
+  --on-inverse: var(--md-sys-color-inverse-on-surface);
+  /* As body text the console's error and success hues need more contrast than they have as fills. */
+  --danger: color-mix(in srgb, var(--md-sys-color-error) 70%, var(--md-sys-color-on-surface));
+  --danger-bg: var(--md-sys-color-error-container);
+  --danger-ink: var(--md-sys-color-on-error-container);
+  --danger-line: var(--md-sys-color-error);
+  --ok: color-mix(in srgb, var(--md-sys-color-tertiary) 65%, var(--md-sys-color-on-surface));
+  --ok-bg: var(--md-sys-color-tertiary-container);
+  --ok-ink: var(--md-sys-color-on-tertiary-container);
+  --warn-bg: var(--md-sys-color-warning-container);
+  --warn-ink: var(--md-sys-color-on-warning-container);
+  --warn-line: var(--md-sys-color-warning);
+  --info-bg: var(--md-sys-color-primary-container);
+  --info-ink: var(--md-sys-color-on-primary-container);
+}
+:root.dark {
+  color-scheme: dark;
+}
+/* Feature stylesheets size their own headings and weigh their own buttons; the console's scale wins here. */
+.layout h1 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  line-height: 1.33;
+}
+.layout h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.011em;
+}
+.layout h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+.layout :is(button, .button) {
+  font-weight: 500;
+}
+button,
+.button,
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+select,
+textarea {
+  border-radius: var(--md-sys-shape-small);
+}
+.panel {
+  border-radius: var(--md-sys-shape-large);
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.post-error {
+  color: var(--danger-ink);
+}
+
+/* Console sidebar, then the workspace's own menu, then the page. */
+.layout {
+  grid-template-columns: 240px var(--shell-subnav) minmax(0, 1fr);
+}
+.admin-side {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-sys-color-surface);
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  letter-spacing: -0.006em;
+}
+.admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.admin-logo {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--md-sys-shape-extra-small);
+  background: var(--brand);
+}
+.admin-side nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+.admin-group {
+  margin-bottom: 12px;
+}
+.admin-group p,
+.nav-group small {
+  margin: 0;
+  padding: 4px 20px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+}
+.admin-group a,
+.nav-group a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-small);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.admin-group a:hover,
+.nav-group a:hover,
+.admin-foot button:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--muted);
+}
+.admin-group a[aria-current='page'],
+.nav-group a[aria-current='page'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+.admin-count {
+  border-radius: var(--md-sys-shape-full);
+  padding: 0 6px;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.admin-account {
+  padding: 8px 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.admin-account p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.admin-foot button {
+  min-height: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.admin-foot button[type='submit'] {
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+.admin-theme {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--md-sys-shape-extra-small);
+}
+.admin-theme svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The workspace menu becomes the console's second column. */
+.side {
+  background: var(--wash);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
+  padding: 0 0 12px;
+  gap: 12px;
+}
+.side-title {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 43px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+.side select {
+  width: auto;
+  margin: 0 12px;
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--line-strong);
+  font-size: 13px;
+}
+.side nav.stack {
+  gap: 12px;
+}
+.nav-group {
+  gap: 0;
+}
+.nav-group a {
+  justify-content: flex-start;
+  padding: 6px 12px;
+}
+.nav-icon {
+  display: none;
+}
+.workspace-main {
+  padding: 24px;
+}
+.shortcut {
+  border-radius: var(--md-sys-shape-large);
+}
+@media (max-width: 820px) {
+  .admin-side {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .admin-side nav {
+    max-height: 12rem;
+  }
+  .mobile-menu {
+    background: var(--md-sys-color-surface);
+    color: var(--ink);
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mobile-menu button {
+    color: var(--ink);
+    border-color: var(--line-strong);
+  }
+  .side {
+    padding: 12px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .side > .side-title {
+    display: none;
+  }
+  .mobile-menu .side-title {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .nav-group small {
+    padding: 4px 20px;
+  }
+  .workspace-main {
+    padding: 16px;
+  }
+}

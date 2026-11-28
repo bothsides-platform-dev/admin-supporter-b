@@ -1,4 +1,4 @@
-"""Promote the two CI-tested revisions together on the existing admin listener."""
+"""Promote the CI-tested main revision on the existing admin listener."""
 import argparse
 import fcntl
 import http.client
@@ -28,9 +28,14 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def repositories(root):
-    return {"admin": "https://github.com/bothsides-platform-dev/admin-supporter-b.git",
-            "marketing": (root / "incoming/marketing.git").as_uri()}
+REPOSITORY = "https://github.com/bothsides-platform-dev/admin-supporter-b.git"
+# A slot is pairs/<sha>/admin -> releases/admin/<sha>. The names date from when
+# marketing shipped from its own repository: the installed bootstrap.py and the
+# releases made then still resolve healthy/admin and current/marketing.
+
+
+def repository():
+    return REPOSITORY
 
 
 def point(link, destination):
@@ -53,8 +58,8 @@ def approved_revision(url, env):
     return sha
 
 
-def prepare(root, kind, sha, url, env):
-    parent = root / "releases" / kind
+def prepare(root, sha, url, env):
+    parent = root / "releases/admin"
     parent.mkdir(parents=True, exist_ok=True)
     release = parent / sha
     if release.is_dir():
@@ -67,23 +72,20 @@ def prepare(root, kind, sha, url, env):
             raise RuntimeError("CI promoted a newer revision during preparation; retrying on the next check")
         run("git", "checkout", "--quiet", "--detach", sha, cwd=stage)
         shutil.rmtree(stage / ".git")
-        if kind == "marketing":
-            run("pnpm", "install", "--prod", "--frozen-lockfile", cwd=stage)
-            run("node", "--input-type=module", "-e",
-                'import { mountMarketing } from "./server/embedded.js"; if (typeof mountMarketing !== "function") process.exit(1)', cwd=stage)
-        else:
-            run("pnpm", "install", "--frozen-lockfile", cwd=stage)
-            for name in ENV_FILES:
-                config = root / "shared" / name
-                if config.is_file():
-                    (stage / name).symlink_to(config)
-            run("node", "--check", "server.mjs", cwd=stage)
-            run("pnpm", "build", cwd=stage, env={**os.environ, "NODE_OPTIONS": "--max-old-space-size=1024",
-                                                 "NEXT_TELEMETRY_DISABLED": "1"})
-            for retired in ("supporter-b.store", "supporter-b.com"):
-                scan = subprocess.run(["grep", "-rlF", retired, ".next/static", ".next/server"], cwd=stage, stdout=subprocess.DEVNULL)
-                if scan.returncode != 1:
-                    raise RuntimeError("Production build contains a retired domain or could not be checked")
+        run("pnpm", "install", "--frozen-lockfile", cwd=stage)
+        for name in ENV_FILES:
+            config = root / "shared" / name
+            if config.is_file():
+                (stage / name).symlink_to(config)
+        run("node", "--check", "server.mjs", cwd=stage)
+        run("node", "--input-type=module", "-e",
+            'import { mountMarketing } from "./marketing/server/embedded.js"; if (typeof mountMarketing !== "function") process.exit(1)', cwd=stage)
+        run("pnpm", "build", cwd=stage, env={**os.environ, "NODE_OPTIONS": "--max-old-space-size=1024",
+                                             "NEXT_TELEMETRY_DISABLED": "1"})
+        for retired in ("supporter-b.store", "supporter-b.com"):
+            scan = subprocess.run(["grep", "-rlF", retired, ".next/static", ".next/server"], cwd=stage, stdout=subprocess.DEVNULL)
+            if scan.returncode != 1:
+                raise RuntimeError("Production build contains a retired domain or could not be checked")
         stage.rename(release)
         return release
     finally:
@@ -119,7 +121,7 @@ def http_ready(marketing):
         conn.close()
 
 
-def activate(root, pair):
+def activate(root, slot):
     app = admin_process()
     if app:
         run("pm2", "delete", APP)
@@ -132,15 +134,16 @@ def activate(root, pair):
         time.sleep(0.25)
     else:
         raise RuntimeError("The previous listener still holds port 4242")
-    if pair:
-        point(root / "current", pair)
-        directory = (pair / "admin").resolve(strict=True)
+    if slot:
+        # A two-repository release reads its marketing code through this link.
+        point(root / "current", slot)
+        directory = (slot / "admin").resolve(strict=True)
     else:
         (root / "current").unlink(missing_ok=True)
         directory = (root / "legacy").resolve(strict=True)
     run("pm2", "start", str(directory / "ecosystem.config.cjs"), "--only", APP)
     for _ in range(30):
-        if http_ready(bool(pair)):
+        if http_ready(bool(slot)):
             app = admin_process()
             if app and app["status"] == "online" and Path(app["pm_cwd"]).resolve() == directory:
                 run("pm2", "save")
@@ -150,14 +153,15 @@ def activate(root, pair):
 
 
 def prune(root, keep):
-    for kind in repositories(root):
-        retained = {(pair / kind).resolve() for pair in keep}
-        for release in (root / "releases" / kind).iterdir():
+    # A kept two-repository slot still needs its marketing release for a rollback.
+    retained = {link.resolve() for slot in keep for link in slot.iterdir()}
+    for kind in (root / "releases").iterdir():
+        for release in kind.iterdir():
             if SHA.fullmatch(release.name) and release not in retained:
                 shutil.rmtree(release)
-    for pair in (root / "pairs").iterdir():
-        if re.fullmatch(r"[0-9a-f]{40}-[0-9a-f]{40}", pair.name) and pair not in keep:
-            shutil.rmtree(pair)
+    for slot in (root / "pairs").iterdir():
+        if re.fullmatch(r"[0-9a-f]{40}(-[0-9a-f]{40})?", slot.name) and slot not in keep:
+            shutil.rmtree(slot)
 
 
 def deploy(root, retry=False):
@@ -169,46 +173,46 @@ def deploy(root, retry=False):
         activate(root, good)
         pending.unlink()
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    origins = repositories(root)
-    revisions = {kind: approved_revision(url, env) for kind, url in origins.items()}
-    if not all(revisions.values()):
+    url = repository()
+    sha = approved_revision(url, env)
+    if not sha:
         return
-    pair = root / "pairs" / (revisions["admin"] + "-" + revisions["marketing"])
     failed = root / "failed"
-    if pair == good or (not retry and failed.is_file() and failed.read_text().strip() == pair.name):
+    if (good and (good / "admin").resolve().name == sha) or \
+            (not retry and failed.is_file() and failed.read_text().strip() == sha):
         return
-    for kind, sha in revisions.items():
-        release = prepare(root, kind, sha, origins[kind], env)
-        pair.mkdir(parents=True, exist_ok=True)
-        point(pair / kind, release)
-    # Both tested heads must still match after the possibly long Next build.
-    if any(approved_revision(url, env) != revisions[kind] for kind, url in origins.items()):
+    release = prepare(root, sha, url, env)
+    slot = root / "pairs" / sha
+    slot.mkdir(parents=True, exist_ok=True)
+    point(slot / "admin", release)
+    # The tested head must still match after the possibly long Next build.
+    if approved_revision(url, env) != sha:
         return
     expected = ((good / "admin") if good else (root / "legacy")).resolve(strict=True)
     app = admin_process()
     if app and Path(app["pm_cwd"]).resolve() != expected:
         raise RuntimeError("The live admin release changed outside auto-deploy. Check its path before switching.")
-    print("Activating admin and marketing", pair.name, flush=True)
+    print("Activating admin", sha, flush=True)
     pending.touch()
     try:
-        activate(root, pair)
+        activate(root, slot)
     except Exception:
-        failed.write_text(pair.name + "\n")
+        failed.write_text(sha + "\n")
         activate(root, good)
         pending.unlink()
         raise
     if good:
         point(root / "previous", good)
-    point(good_link, pair)
+    point(good_link, slot)
     pending.unlink()
     failed.unlink(missing_ok=True)
-    prune(root, {pair, good} - {None})
-    print("Healthy on port 4242:", pair.name, flush=True)
+    prune(root, {slot, good} - {None})
+    print("Healthy on port 4242:", sha, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--retry", action="store_true", help="Retry a pair that previously failed the live health check")
+    parser.add_argument("--retry", action="store_true", help="Retry a revision that previously failed the live health check")
     args = parser.parse_args()
     # PM2 snapshots its caller's environment. Both cron and a manual retry must
     # let Next read its actual runtime settings from the shared files at boot.

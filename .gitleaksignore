@@ -1,0 +1,13 @@
+# 가져온 마케팅 테스트의 가짜 계정 비밀번호('fixture-…'). 실제 비밀값이 아니다.
+56a71491d81b506b781f60ee4c74c21fa495f437:e2e/fixtures/inbox-feeds.js:generic-api-key:164
+56a71491d81b506b781f60ee4c74c21fa495f437:e2e/linkedin.spec.js:generic-api-key:50
+56a71491d81b506b781f60ee4c74c21fa495f437:e2e/x-media.spec.js:generic-api-key:65
+56a71491d81b506b781f60ee4c74c21fa495f437:test/stock.test.js:generic-api-key:115
+5f7703dcc3794bffb294e181ec552672aac996be:e2e/fixtures/inbox-feeds.js:generic-api-key:164
+5f7703dcc3794bffb294e181ec552672aac996be:e2e/linkedin.spec.js:generic-api-key:55
+5f7703dcc3794bffb294e181ec552672aac996be:e2e/x-media.spec.js:generic-api-key:65
+5f7703dcc3794bffb294e181ec552672aac996be:test/stock.test.js:generic-api-key:115
+73c83bb4494d1a7b4d38beae395e811b2748cb60:marketing/e2e/fixtures/inbox-feeds.js:generic-api-key:164
+73c83bb4494d1a7b4d38beae395e811b2748cb60:marketing/e2e/linkedin.spec.js:generic-api-key:55
+73c83bb4494d1a7b4d38beae395e811b2748cb60:marketing/e2e/x-media.spec.js:generic-api-key:65
+73c83bb4494d1a7b4d38beae395e811b2748cb60:marketing/test/stock.test.js:generic-api-key:115
