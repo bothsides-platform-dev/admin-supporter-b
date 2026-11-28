@@ -1,0 +1,244 @@
+.free-tools {
+  --ft-line: #d5dcd7;
+  --ft-text: #192b23;
+  --ft-muted: #53645c;
+  --ft-ink: #214c38;
+  --ft-wash: #eff4ef;
+  max-width: 1060px;
+  color: var(--ft-text);
+}
+.free-tools [hidden] {
+  display: none !important;
+}
+.free-tools h1 {
+  margin: 0 0 1.2rem;
+  font-size: clamp(1.7rem, 4vw, 2.4rem);
+}
+.free-tools h2 {
+  margin: 1.5rem 0 1rem;
+  font-size: 1.35rem;
+}
+.free-tools h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.free-tools button,
+.free-tools input,
+.free-tools select {
+  font: inherit;
+}
+.free-tools button,
+.ft-choice span {
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--ft-line);
+  border-radius: 0.55rem;
+  background: white;
+  color: var(--ft-text);
+  cursor: pointer;
+}
+.free-tools button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.free-tools .ft-primary,
+.ft-picker button[aria-pressed='true'] {
+  color: white;
+  border-color: var(--ft-ink);
+  background: var(--ft-ink);
+}
+.ft-picker,
+.ft-actions,
+.ft-pills,
+.ft-choice {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ft-picker {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--ft-line);
+}
+.ft-grid {
+  display: grid;
+  grid-template-columns: minmax(16rem, 1fr) minmax(16rem, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+.ft-controls,
+.ft-result,
+.ft-preview {
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--ft-line);
+  border-radius: 0.85rem;
+  min-width: 0;
+}
+.ft-controls {
+  background: white;
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+  margin: 0;
+}
+.ft-controls fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.ft-controls legend,
+.ft-field {
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+.ft-controls legend {
+  margin: 0 0 0.6rem;
+  padding: 0;
+}
+.ft-field {
+  display: block;
+}
+.ft-choice label {
+  position: relative;
+  display: inline-flex;
+  margin: 0;
+}
+.ft-choice input {
+  position: absolute;
+  opacity: 0;
+}
+.ft-choice input:focus-visible + span {
+  outline: 2px solid var(--ft-ink);
+  outline-offset: 2px;
+}
+.ft-choice input:checked + span,
+.ft-pills [aria-pressed='true'] {
+  background: var(--ft-wash);
+  border-color: var(--ft-ink);
+}
+.ft-field input,
+.ft-field select,
+#ft-views {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0.45rem 0 0;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--ft-line);
+  border-radius: 0.45rem;
+  background: white;
+  color: inherit;
+}
+.ft-field input[type='color'] {
+  width: 3.5rem;
+  height: 2.3rem;
+  padding: 0.2rem;
+}
+.ft-field input[type='file'] {
+  padding: 0.55rem 0.45rem;
+}
+.ft-field input[type='range'] {
+  padding: 0.2rem 0;
+  accent-color: var(--ft-ink);
+}
+.ft-field output {
+  margin-left: 0.35rem;
+  font-weight: 500;
+  color: var(--ft-muted);
+}
+.ft-checkbox {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  cursor: pointer;
+}
+.ft-checkbox input {
+  margin: 0;
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--ft-ink);
+}
+.ft-note {
+  margin: 0;
+  color: var(--ft-muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ft-note:empty {
+  display: none;
+}
+#ft-view-help:not(:empty) {
+  margin-top: 0.35rem;
+}
+.ft-pills button {
+  font-size: 0.85rem;
+  padding: 0.4rem 0.6rem;
+}
+.ft-result {
+  background: var(--ft-wash);
+}
+.ft-result [data-amount] {
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  margin: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
+.ft-result [data-median],
+.ft-result [data-rate] {
+  margin: 0.4rem 0;
+}
+.ft-result details {
+  margin-top: 1.25rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ft-line);
+  color: var(--ft-muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+.ft-result summary {
+  cursor: pointer;
+}
+.ft-result a {
+  color: var(--ft-ink);
+  text-decoration: underline;
+}
+.ft-preview {
+  display: flex;
+  min-height: 16rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  background: var(--ft-wash);
+}
+.ft-preview [data-empty] {
+  text-align: center;
+  color: var(--ft-muted);
+}
+.ft-preview canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 27rem;
+  width: auto;
+  height: auto;
+  border-radius: 0.15rem;
+  box-shadow: 0 0 0 1px var(--ft-line);
+  cursor: grab;
+  touch-action: none;
+}
+.ft-preview canvas:active {
+  cursor: grabbing;
+}
+@media (max-width: 760px) {
+  .ft-grid {
+    grid-template-columns: 1fr;
+  }
+  .ft-preview {
+    min-height: 12rem;
+  }
+  .ft-picker button {
+    flex: 1 1 auto;
+  }
+}

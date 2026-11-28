@@ -1,0 +1,30 @@
+{
+  "name": "marketing-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.23.4 || >=24.0.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/main.js",
+    "dev": "node --watch --env-file-if-exists=.env server/main.js",
+    "test": "node --test",
+    "test:ui": "playwright test",
+    "mcp": "node --env-file-if-exists=.env server/mcp.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1",
+    "archiver": "8.0.0",
+    "cheerio": "^1.2.0",
+    "exceljs": "^4.4.0",
+    "ipaddr.js": "^2.5.0",
+    "qrcode": "^1.5.4",
+    "rss-parser": "^3.13.0",
+    "twitter-text": "3.1.0",
+    "web-push": "^4.0.0",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}
