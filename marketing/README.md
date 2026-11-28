@@ -7,8 +7,8 @@
 Node.js 22.23.4 이상인 22.x 또는 Node.js 24 이상과 pnpm이 필요합니다. 숏폼 MP4 렌더에는 `scale` 필터의 `reset_sar`를 지원하는 FFmpeg(예: 8.x)와 FFprobe가 필요합니다.
 
 ```sh
-rtk proxy pnpm install --frozen-lockfile
-rtk proxy pnpm start
+rtk proxy pnpm install --frozen-lockfile   # 저장소 루트에서
+cd marketing && rtk proxy pnpm start
 ```
 
 [로컬 앱](http://localhost:4317)에서 회원가입하면 개인 워크스페이스가 생깁니다. 가입 전에도 [무료 도구](http://localhost:4317/#tools)를 사용할 수 있습니다. 처음에는 연결된 채널이나 예시 게시물이 없습니다.
@@ -19,9 +19,9 @@ rtk proxy pnpm start
 
 관리자는 **운영 현황 → 마케팅툴**에서 `https://admin.support-b.com/marketing/`을 엽니다. 콘솔의 Google 로그인과 2단계 인증을 통과하고 `marketing.manage` 권한이 있으면 바로 사용할 수 있습니다. 처음 들어온 관리자가 **서포트비 마케팅** 워크스페이스의 소유자가 되고 다음 관리자들은 같은 공간의 관리자로 참여합니다. 기존 개인 계정과 이메일이 겹치면 자동 연결을 중단합니다.
 
-두 저장소의 `main`이 운영 배포 기준입니다. 이 저장소의 GitHub Actions는 마케팅 서버와 브라우저 테스트를 통과한 최신 커밋을 Lightsail 수신 저장소의 `deploy/production` 브랜치에 전송합니다. 기존 cron이 3분마다 수신 버전과 관리자 배포 브랜치를 확인합니다. 마케팅 코드만 바뀌면 기존 관리자 빌드에 새 마케팅 모듈을 연결하고 같은 4242 포트에서 관리자 프로세스를 재시작합니다.
+이 디렉터리는 `admin-supporter-b` 저장소의 pnpm 워크스페이스 패키지입니다. 저장소 `main`이 관리자 검사와 이 패키지의 서버·브라우저 테스트를 통과하면 관리자 콘솔과 함께 배포됩니다. 의존성은 저장소 루트에서 `pnpm install --frozen-lockfile`로 설치하고, 테스트와 단독 실행은 이 디렉터리에서 합니다.
 
-SQLite·미디어·암호화 키는 릴리스 간 같은 `MARKETING_DATA_DIR`을 사용합니다. 외부 채널·AI·알림 키가 필요하면 운영 관리자의 `MARKETING_ENV_FILE`에 마케팅 설정 파일 경로를 지정하세요. 최초 설치와 기동 실패 복구 절차는 [관리자 배포 런북](https://github.com/bothsides-platform-dev/admin-supporter-b/blob/main/docs/DEPLOY.md#마케팅툴)에 있습니다.
+SQLite·미디어·암호화 키는 릴리스 간 같은 `MARKETING_DATA_DIR`을 사용합니다. 외부 채널·AI·알림 키가 필요하면 운영 관리자의 `MARKETING_ENV_FILE`에 마케팅 설정 파일 경로를 지정하세요. 최초 설치와 기동 실패 복구 절차는 [관리자 배포 런북](../docs/DEPLOY.md#마케팅툴)에 있습니다.
 
 이 배포에서 아래 연동 설정표의 콜백·웹훅·MCP 공개 주소에는 `https://admin.support-b.com/marketing`을 사용합니다. 예를 들어 X 콜백은 `https://admin.support-b.com/marketing/oauth/x/callback`입니다. 초대받은 사람이 브라우저에서 워크스페이스를 열 때도 관리자 계정이 필요합니다. 별도 발급한 REST 키와 MCP 승인은 자체 권한으로 동작하며 **팀과 API 키**에서 폐기할 수 있습니다. 서명된 미디어와 제공자 웹훅은 각 기능의 검증 절차를 사용합니다.
 

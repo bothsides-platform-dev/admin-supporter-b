@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "../styles/tokens.css";
+/* marketing/ ships its own stylesheets. */
+@source not "../marketing";
 
 @custom-variant dark (&:is(.dark *));
 

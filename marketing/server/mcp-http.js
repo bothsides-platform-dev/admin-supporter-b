@@ -26,7 +26,7 @@ const resourceMetadata = '/.well-known/oauth-protected-resource';
 export function isMcpDiscovery(pathname, basePath) {
   return pathname === authorizationMetadata + basePath || pathname === resourceMetadata + basePath + '/mcp';
 }
-const consentHtml = fileURLToPath(new URL('../public/mcp-consent.html', import.meta.url));
+const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const routes = new Set([
   '/mcp',
   '/authorize',
@@ -341,7 +341,8 @@ function buildApp({ db, origin, basePath = '', key, env = {} }, dispatch) {
   });
   app.get('/mcp/consent/:id', (req, res) => {
     browserRequest(req);
-    res.sendFile(consentHtml);
+    // Relative to a root so a dot directory above the checkout doesn't hide the page.
+    res.sendFile('mcp-consent.html', { root: publicDir });
   });
   app.get('/mcp/consent/:id/info', (req, res) => {
     const { row, user } = browserRequest(req);

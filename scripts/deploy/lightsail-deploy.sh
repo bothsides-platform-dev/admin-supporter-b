@@ -45,7 +45,7 @@ REQUIRED_VARS=(DATABASE_URL AUTH_SECRET PUBLIC_APP_URL NEXT_PUBLIC_BASE_URL)
 
 # Must be read from the file at boot, never inherited from the process env.
 # Verified against the live process after start.
-UNBAKED_VARS=(PUBLIC_APP_URL RESEND_FROM AUTH_URL DATABASE_URL AUTH_SECRET MARKETING_TOOL_DIR MARKETING_DATA_DIR MARKETING_ENV_FILE)
+UNBAKED_VARS=(PUBLIC_APP_URL RESEND_FROM AUTH_URL DATABASE_URL AUTH_SECRET MARKETING_DATA_DIR MARKETING_ENV_FILE)
 
 # Domains we have migrated off. A deploy that would ship one of these is a bug:
 # outbox templates render absolute links at enqueue time, so a stale value is
@@ -84,8 +84,8 @@ log "Validating .env.production"
   for var in "${REQUIRED_VARS[@]}"; do
     [ -n "${!var:-}" ] || die "$var is empty in .env.production."
   done
-  if [ -n "${MARKETING_TOOL_DIR:-}" ]; then
-    [[ "$MARKETING_TOOL_DIR" == /* && "${MARKETING_DATA_DIR:-}" == /* ]] || die "Marketing code and data directories need absolute paths."
+  if [ -n "${MARKETING_DATA_DIR:-}" ]; then
+    [[ "$MARKETING_DATA_DIR" == /* ]] || die "MARKETING_DATA_DIR needs an absolute path."
     if [ -n "${MARKETING_ENV_FILE:-}" ]; then
       [[ "$MARKETING_ENV_FILE" == /* && -r "$MARKETING_ENV_FILE" ]] || die "MARKETING_ENV_FILE must name a readable file with an absolute path."
     fi
@@ -106,18 +106,11 @@ git pull --ff-only
 log "Installing dependencies (frozen lockfile, pnpm 9)"
 pnpm install --frozen-lockfile
 
-(
-  . ./.env.production
-  if [ -n "${MARKETING_TOOL_DIR:-}" ]; then
-    log "Preparing the configured marketing release"
-    cd "$MARKETING_TOOL_DIR"
-    pnpm install --prod --frozen-lockfile
-    node --input-type=module -e '
-      const { mountMarketing } = await import("./server/embedded.js");
-      if (typeof mountMarketing !== "function") process.exit(1);
-    '
-  fi
-)
+log "Checking the marketing module"
+node --input-type=module -e '
+  const { mountMarketing } = await import("./marketing/server/embedded.js");
+  if (typeof mountMarketing !== "function") process.exit(1);
+'
 
 # Subshell: the build is the one step that needs env, to inline NEXT_PUBLIC_*.
 # Cap V8 heap below total RAM so the build hits GC before the OOM-killer. On the
@@ -200,7 +193,7 @@ systemd unit. Then: pm2 delete $APP_NAME && pm2 start ecosystem.config.cjs"
 fi
 log "Clean: ${UNBAKED_VARS[*]} all resolve from .env.production at boot"
 
-if ( . ./.env.production; [ -n "${MARKETING_TOOL_DIR:-}" ] ); then
+if ( . ./.env.production; [ -n "${MARKETING_DATA_DIR:-}" ] ); then
   log "Checking marketing on the admin listener"
   curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 \
     "http://127.0.0.1:$APP_PORT/.well-known/oauth-protected-resource/marketing/mcp" |

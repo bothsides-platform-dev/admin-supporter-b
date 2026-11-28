@@ -7,9 +7,17 @@ import unittest
 from unittest.mock import call, patch
 
 module = Path(__file__).resolve().parents[1] / "auto_deploy.py"
-spec = importlib.util.spec_from_file_location("admin_deploy", module)
-deploy = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(deploy)
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+deploy = load("admin_deploy", module)
+two_repo = load("two_repo_deploy", Path(__file__).with_name("fixtures") / "two_repo_controller.py")
 
 
 class ReadinessTest(unittest.TestCase):
@@ -42,32 +50,31 @@ class ReleaseTest(unittest.TestCase):
         legacy = self.base / "old-admin"
         legacy.mkdir()
         (self.root / "legacy").symlink_to(legacy)
-        self.origins = {}
-        for kind in ("admin", "marketing"):
-            repo = self.base / kind
-            repo.mkdir()
-            self.origins[kind] = repo.as_uri()
-            self.git(kind, "init", "-q", "-b", "main")
-            (repo / "server").mkdir()
-            (repo / "package.json").write_text('{"type":"module"}')
-            (repo / "server/embedded.js").write_text("export function mountMarketing() {}")
-            (repo / "server.mjs").write_text("export {}")
-            self.commit(kind, "initial")
+        self.repo("admin", {"server.mjs": "export {}", "marketing/server/embedded.js": "export function mountMarketing() {}"})
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
         pnpm = bin_dir / "pnpm"
         pnpm.write_text('#!/bin/sh\nif test "$1" = build; then mkdir -p .next/static .next/server; echo build >> "$TEST_BUILDS"; fi\n')
         pnpm.chmod(0o700)
         self.builds = self.base / "builds"
-        for mock in [patch.dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], TEST_BUILDS=str(self.builds)),
-                     patch.object(deploy, "repositories", return_value=self.origins), patch.object(deploy, "admin_process", return_value=None)]:
-            mock.start()
-            self.addCleanup(mock.stop)
         self.starts = []
         self.fail_next = False
-        mock = patch.object(deploy, "activate", side_effect=self.activate)
-        mock.start()
-        self.addCleanup(mock.stop)
+        for mock in [patch.dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], TEST_BUILDS=str(self.builds)),
+                     patch.object(deploy, "repository", return_value=(self.base / "admin").as_uri()),
+                     patch.object(deploy, "admin_process", return_value=None),
+                     patch.object(deploy, "activate", side_effect=self.activate)]:
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def repo(self, kind, files):
+        repo = self.base / kind
+        repo.mkdir()
+        self.git(kind, "init", "-q", "-b", "main")
+        (repo / "package.json").write_text('{"type":"module"}')
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        self.commit(kind, "initial")
 
     def git(self, kind, *args):
         return subprocess.check_output(["git", "-c", "user.email=ci@example.test", "-c", "user.name=CI",
@@ -80,13 +87,13 @@ class ReleaseTest(unittest.TestCase):
         self.git(kind, "commit", "-qm", message)
         return self.git(kind, "rev-parse", "HEAD")
 
-    def promote(self, kind):
+    def promote(self, kind="admin"):
         self.git(kind, "update-ref", deploy.REF, "HEAD")
 
-    def activate(self, root, pair):
-        self.starts.append(pair)
-        if pair:
-            deploy.point(root / "current", pair)
+    def activate(self, root, slot):
+        self.starts.append(slot)
+        if slot:
+            deploy.point(root / "current", slot)
         else:
             (root / "current").unlink(missing_ok=True)
         if self.fail_next:
@@ -94,34 +101,92 @@ class ReleaseTest(unittest.TestCase):
             raise RuntimeError("health check failed")
 
     def initial(self):
-        for kind in self.origins:
-            self.promote(kind)
+        self.promote()
         deploy.deploy(self.root)
         return (self.root / "healthy").resolve(strict=True)
 
-    def test_waits_for_both_ci_refs_and_reuses_admin_build_for_marketing(self):
-        self.promote("marketing")
+    def test_waits_for_the_ci_ref_and_builds_each_revision_once(self):
         deploy.deploy(self.root)
         self.assertEqual(self.starts, [])
         old = self.initial()
-        self.commit("marketing", "untested")
+        self.assertEqual((old / "admin/.env.production").resolve(), self.root / "shared/.env.production")
+        self.commit("admin", "untested")
         deploy.deploy(self.root)
         self.assertEqual(self.starts, [old])
-        self.promote("marketing")
+        self.promote()
         deploy.deploy(self.root)
         new = (self.root / "current").resolve(strict=True)
         self.assertEqual(self.starts, [old, new])
-        self.assertNotEqual(old, new)
-        self.assertEqual((new / "admin").resolve(), (old / "admin").resolve())
-        self.assertEqual((new / "admin/.env.production").resolve(), self.root / "shared/.env.production")
-        self.assertEqual(self.builds.read_text().splitlines(), ["build"])
+        self.assertEqual(new.name, self.git("admin", "rev-parse", "HEAD"))
+        self.assertEqual(self.builds.read_text().splitlines(), ["build", "build"])
         self.assertEqual((self.root / "previous").resolve(), old)
+
+    def test_rejects_a_revision_whose_marketing_module_does_not_load(self):
+        (self.base / "admin/marketing/server/embedded.js").write_text("export const other = 1")
+        self.commit("admin", "broken")
+        self.promote()
+        with self.assertRaises(subprocess.CalledProcessError):
+            deploy.deploy(self.root)
+        self.assertEqual(self.starts, [])
+        self.assertFalse(self.builds.exists())
+
+    def test_takes_over_from_a_two_repository_release(self):
+        """Production starts on a pair that the previous controller activated."""
+        self.repo("marketing", {"server/embedded.js": "export function mountMarketing() {}"})
+        origins = {kind: (self.base / kind).as_uri() for kind in ("admin", "marketing")}
+        self.promote("marketing")
+        with patch.object(two_repo, "repositories", return_value=origins), \
+                patch.object(two_repo, "admin_process", return_value=None), \
+                patch.object(two_repo, "activate", side_effect=self.activate):
+            self.promote()
+            two_repo.deploy(self.root)
+            first = (self.root / "healthy").resolve(strict=True)
+            # The move itself is still activated by the controller of the release before it.
+            controller = self.base / "admin/scripts/deploy/auto_deploy.py"
+            controller.parent.mkdir(parents=True)
+            controller.write_text(module.read_text())
+            moved = self.commit("admin", "marketing moves into this repository")
+            self.promote()
+            two_repo.deploy(self.root)
+        pair = (self.root / "healthy").resolve(strict=True)
+        self.assertEqual(self.starts, [first, pair])
+        handoff = self.root / "healthy/admin/scripts/deploy/auto_deploy.py"
+        self.assertEqual(handoff.read_text(), module.read_text())
+
+        deploy.deploy(self.root)
+        self.assertEqual(self.starts, [first, pair])
+
+        self.commit("admin", "next")
+        self.promote()
+        self.fail_next = True
+        with self.assertRaisesRegex(RuntimeError, "health check"):
+            deploy.deploy(self.root)
+        self.assertEqual((self.root / "current").resolve(), pair)
+        self.assertTrue((self.root / "current/marketing/server/embedded.js").is_file())
+        self.assertEqual((self.root / "healthy").resolve(), pair)
+
+        deploy.deploy(self.root, retry=True)
+        slot = (self.root / "healthy").resolve(strict=True)
+        self.assertEqual(slot.name, self.git("admin", "rev-parse", "HEAD"))
+        self.assertTrue(handoff.is_file())
+        self.assertEqual((self.root / "previous").resolve(), pair)
+        self.assertTrue((pair / "marketing/server/embedded.js").is_file())
+        self.assertFalse(first.exists())
+
+        self.commit("admin", "later")
+        self.promote()
+        deploy.deploy(self.root)
+        self.assertFalse(pair.exists())
+        self.assertEqual(list((self.root / "releases/marketing").iterdir()), [])
+        self.assertEqual({r.name for r in (self.root / "releases/admin").iterdir()},
+                         {slot.name, self.git("admin", "rev-parse", "HEAD")})
+        self.assertNotIn(moved, {r.name for r in (self.root / "releases/admin").iterdir()})
 
     def test_failure_restores_previous_release_and_explicit_retry_recovers(self):
         old = self.initial()
         (self.root / "shared/keep").write_text("persistent")
         self.commit("admin", "update")
-        self.promote("admin")
+        self.promote()
         self.fail_next = True
         with self.assertRaisesRegex(RuntimeError, "health check"):
             deploy.deploy(self.root)
@@ -134,7 +199,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual((self.root / "healthy").resolve(), old)
         self.assertEqual((self.root / "shared/keep").read_text(), "persistent")
 
-    def test_installer_preserves_cron_and_limits_incoming_refs(self):
+    def test_installer_preserves_cron_and_existing_settings(self):
         legacy = (self.root / "legacy").resolve()
         (legacy / "ecosystem.config.cjs").touch()
         (legacy / ".env.production").write_text("MARKETING_DATA_DIR=/existing/data\n")
@@ -142,8 +207,6 @@ class ReleaseTest(unittest.TestCase):
         home.mkdir()
         cron = self.base / "crontab"
         cron.write_text("0 1 * * * existing-job\n")
-        key = self.base / "ci.pub"
-        key.write_text("ssh-ed25519 Zml4dHVyZQ== local-test\n")
         for name, script in {
             "crontab": 'if [ "$1" = -l ]; then cat "$TEST_CRON"; else cp "$1" "$TEST_CRON"; fi',
             "pm2": 'printf \'[{"name":"admin-supporter-b","pm2_env":{"status":"online","pm_cwd":"%s"}}]\\n\' "$TEST_LEGACY"',
@@ -153,18 +216,33 @@ class ReleaseTest(unittest.TestCase):
             stub.chmod(0o700)
         env = {**os.environ, "HOME": str(home), "TEST_CRON": str(cron), "TEST_LEGACY": str(legacy)}
         for _ in range(2):
-            subprocess.run(["bash", module.with_name("install-auto-deploy.sh"), key], check=True, env=env, stdout=subprocess.DEVNULL)
+            subprocess.run(["bash", module.with_name("install-auto-deploy.sh")], check=True, env=env, stdout=subprocess.DEVNULL)
         actual = home / "admin-production"
         self.assertEqual(cron.read_text().count("admin-supporter-b:auto-deploy"), 1)
         self.assertIn("existing-job", cron.read_text())
         self.assertEqual((actual / "shared/.env.production").read_text(), "MARKETING_DATA_DIR=/existing/data\n")
-        self.assertNotIn("MARKETING_DATA_DIR", (actual / "shared/.env.production.local").read_text())
-        self.assertEqual((home / ".ssh/authorized_keys").read_text().count('restrict,command='), 1)
-        inbox = str(actual / "incoming/marketing.git")
-        self.git("marketing", "push", "--quiet", inbox, "HEAD:" + deploy.REF)
-        denied = subprocess.run(["git", "push", inbox, "HEAD:refs/heads/main"], cwd=self.base / "marketing", capture_output=True)
-        self.assertNotEqual(denied.returncode, 0)
-        self.assertEqual(subprocess.check_output(["git", "-C", inbox, "for-each-ref", "--format=%(refname)"], text=True).strip(), deploy.REF)
+        self.assertFalse((actual / "shared/.env.production.local").exists())
+        self.assertEqual((actual / "bootstrap.py").read_text(), module.read_text())
+        self.assertFalse((home / ".ssh").exists())
+
+    def test_installer_gives_marketing_a_persistent_data_directory(self):
+        legacy = (self.root / "legacy").resolve()
+        (legacy / "ecosystem.config.cjs").touch()
+        (legacy / ".env.production").write_text("AUTH_URL=https://admin.support-b.com\n")
+        home = self.base / "account"
+        home.mkdir()
+        for name, script in {
+            "crontab": 'if [ "$1" = -l ]; then echo "no crontab for ci" >&2; exit 1; fi',
+            "pm2": 'printf \'[{"name":"admin-supporter-b","pm2_env":{"status":"online","pm_cwd":"%s"}}]\\n\' "$TEST_LEGACY"',
+        }.items():
+            stub = self.base / "bin" / name
+            stub.write_text("#!/bin/sh\n" + script + "\n")
+            stub.chmod(0o700)
+        subprocess.run(["bash", module.with_name("install-auto-deploy.sh")], check=True, stdout=subprocess.DEVNULL,
+                       env={**os.environ, "HOME": str(home), "TEST_LEGACY": str(legacy)})
+        shared = home / "admin-production/shared"
+        self.assertEqual((shared / ".env.production.local").read_text().strip(),
+                         'MARKETING_DATA_DIR="' + str(shared / "marketing-data") + '"')
 
     def test_failed_first_activation_restores_legacy(self):
         self.fail_next = True
@@ -184,9 +262,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((self.root / "activating").exists())
 
     def test_does_not_switch_if_a_new_revision_was_promoted_while_building(self):
-        for kind in self.origins:
-            self.promote(kind)
-        heads = [self.git(k, "rev-parse", "HEAD") for k in self.origins]
-        with patch.object(deploy, "approved_revision", side_effect=[*heads, "a" * 40]):
+        self.promote()
+        head = self.git("admin", "rev-parse", "HEAD")
+        with patch.object(deploy, "approved_revision", side_effect=[head, "a" * 40]):
             deploy.deploy(self.root)
         self.assertEqual(self.starts, [])
