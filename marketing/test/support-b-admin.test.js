@@ -12,8 +12,23 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
   const dir = await mkdtemp(join(tmpdir(), 'onair-admin-'));
   let denied = false;
   let unavailable = false;
+  let menuDown = false;
+  const font = join(dir, 'console.woff2');
+  await writeFile(font, 'font-fixture');
   const server = createServer();
   const app = mountMarketing({
+    shell: {
+      tokens: ':root { --md-sys-color-primary: #0061a4; }', font,
+      async load(cookie) {
+        assert.doesNotMatch(cookie, /unrelated|(^|; )session=/);
+        if (menuDown) return Response.redirect('http://localhost/login', 307);
+        return Response.json({ role: '운영자', account: 'first@example.test', secret: 'drop', groups: [{ label: '심사 업무', items: [
+          { href: '/review', label: '입점 심사', count: 4, permission: 'data.view' },
+          { href: 'https://other.example/phish', label: '외부' }, { href: '//other.example', label: '외부' },
+          { href: '/marketing/', label: '마케팅툴', count: -1 },
+        ] }] });
+      },
+    },
     server, dataDir: dir, origin: 'http://127.0.0.1:0',
     env: { X_CLIENT_ID: 'test', X_CLIENT_SECRET: 'test' },
     async verifyAdmin(cookie) {
@@ -58,6 +73,23 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
   const a = await sessionResponse.json();
   const b = await (await get('/marketing/api/session', second)).json();
   assert.equal(a.adminConsole, true);
+  const page = await (await get('/marketing/', first)).text();
+  assert.match(page, /<html lang="ko" data-console>/);
+  assert.match(page, /<title>마케팅툴 · 서포트비 어드민<\/title>/);
+  assert.ok(page.indexOf('./admin-shell.css') > page.indexOf('./inbox.css'));
+  assert.match(page, /<script src="\.\/admin-theme\.js"><\/script>/);
+  assert.match(await (await get('/marketing/admin-tokens.css')).text(), /--md-sys-color-primary/);
+  const typeface = await get('/marketing/admin-font.woff2');
+  assert.equal(typeface.headers.get('content-type'), 'font/woff2');
+  assert.equal(await typeface.text(), 'font-fixture');
+  assert.deepEqual(await (await get('/marketing/api/admin-shell', first)).json(), {
+    role: '운영자', account: 'first@example.test', groups: [{ label: '심사 업무', items: [
+      { href: '/review', label: '입점 심사', count: 4 }, { href: '/marketing/', label: '마케팅툴', count: 0 },
+    ] }],
+  });
+  assert.equal((await get('/marketing/api/admin-shell')).status, 401);
+  menuDown = true;
+  assert.equal((await get('/marketing/api/admin-shell', first)).status, 503);
   assert.notEqual(a.user.id, b.user.id);
   assert.equal(a.workspaces[0].id, b.workspaces[0].id);
   assert.equal(a.workspaces[0].role, 'owner');
@@ -109,6 +141,7 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
   denied = true;
   assert.equal((await get('/marketing/api/posts', first)).status, 403);
   assert.equal((await get('/marketing/mcp/connections', first)).status, 403);
+  denied = false;
   unavailable = true;
   assert.equal((await get('/marketing/api/session', first)).status, 503);
 });
@@ -116,7 +149,10 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
 test('관리자 서버가 열리면 방문자가 없어도 같은 프로세스에서 저장된 작업을 처리한다', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'onair-admin-queue-'));
   const server = createServer();
-  const app = mountMarketing({ server, dataDir: dir, origin: 'http://localhost:0', verifyAdmin: () => assert.fail() });
+  const app = mountMarketing({
+    server, dataDir: dir, origin: 'http://localhost:0', verifyAdmin: () => assert.fail(),
+    shell: { load: () => assert.fail(), tokens: '', font: join(dir, 'console.woff2') },
+  });
   const db = new DatabaseSync(join(dir, 'workspace.sqlite'));
   const file = join(dir, 'media', 'retired-fixture');
   t.after(async () => {

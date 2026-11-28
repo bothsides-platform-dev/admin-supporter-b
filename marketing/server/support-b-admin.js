@@ -9,8 +9,11 @@ function signIn(path = '/login') {
   throw Object.assign(new Error('서포트비 관리자 콘솔에 로그인해 주세요.'), { status: 401, signIn: path });
 }
 
+// Only the console's own login cookies are forwarded to it.
+const adminCookie = req => (req.headers.cookie || '').split(';').map(c => c.trim()).filter(c => authCookie.test(c)).join('; ');
+
 export async function adminIdentity(ctx, verifyAdmin, req) {
-  const cookie = (req.headers.cookie || '').split(';').map(c => c.trim()).filter(c => authCookie.test(c)).join('; ');
+  const cookie = adminCookie(req);
   if (!cookie) signIn();
   let actor;
   try {
@@ -55,4 +58,41 @@ export async function adminIdentity(ctx, verifyAdmin, req) {
     db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?,?)').run(session, id, Date.now() + 12 * 3600_000);
     return { user, session };
   });
+}
+
+const text = (value, max) => typeof value === 'string' && value.length <= max ? value : '';
+
+// The console sidebar as data: the workspace draws the same menu around its own pages.
+export async function adminShell(load, req) {
+  try {
+    const response = await load(adminCookie(req));
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error();
+    }
+    const shell = await response.json();
+    return {
+      role: text(shell.role, 40),
+      account: text(shell.account, 254),
+      groups: shell.groups.slice(0, 12).map(group => ({
+        label: text(group.label, 40),
+        // A menu entry only ever leads to a page of this console.
+        items: group.items.slice(0, 40).filter(item => /^\/(?!\/)/.test(text(item.href, 200)) && text(item.label, 40))
+          .map(item => ({ href: item.href, label: item.label, count: Number.isInteger(item.count) && item.count > 0 ? item.count : 0 })),
+      })),
+    };
+  } catch {
+    fail(503, '관리자 메뉴를 불러오지 못했습니다.');
+  }
+}
+
+export function adminDocument(html) {
+  return html
+    .replace('<html lang="ko">', '<html lang="ko" data-console>')
+    .replace('<title>온에어 스튜디오</title>', '<title>마케팅툴 · 서포트비 어드민</title>')
+    .replace('<meta name="theme-color" content="#173f35" />\n', '')
+    .replace('</head>', `  <link rel="stylesheet" href="./admin-tokens.css" />
+    <link rel="stylesheet" href="./admin-shell.css" />
+    <script src="./admin-theme.js"></script>
+  </head>`);
 }

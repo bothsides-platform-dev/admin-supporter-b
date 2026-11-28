@@ -1,3 +1,4 @@
+import { themeColor } from './ui.js';
 const names = {
   x: 'X',
   threads: 'Threads',
@@ -62,10 +63,10 @@ function graph(canvas, points, accounts) {
     start === end ? 470 : 70 + ((Date.parse(day) - start) / (end - start)) * (w - 110);
   const y = (n) => (max === min ? 100 : 180 - ((n - min) / (max - min)) * 145);
   g.font = '16px system-ui';
-  g.fillStyle = '#4e5f5a';
+  g.fillStyle = themeColor('muted');
   for (const n of new Set([min, Math.round((min + max) / 2), max])) {
     g.fillText(fmt.format(n), 4, y(n) + 5);
-    g.strokeStyle = '#dfe4df';
+    g.strokeStyle = themeColor('line');
     g.beginPath();
     g.moveTo(67, y(n));
     g.lineTo(w - 30, y(n));

@@ -1,4 +1,4 @@
-import { el, heading, panel, field, option, button, form, muted, actionButton } from './ui.js';
+import { el, heading, panel, field, option, button, form, muted, actionButton, themeColor } from './ui.js';
 
 const names = { threads: 'Threads', instagram: 'Instagram' };
 const formats = {
@@ -75,10 +75,10 @@ function trend(history, rows) {
   const x = (s) => (start === end ? 490 : 85 + ((Date.parse(s) - start) / (end - start)) * 825);
   const y = (v) => (min === max ? 90 : 160 - ((v - min) / (max - min)) * 138);
   g.font = '15px system-ui';
-  g.fillStyle = '#5a615d';
+  g.fillStyle = themeColor('muted');
   for (const v of new Set([min, Math.round((min + max) / 2), max])) {
     g.fillText(n(v), 4, y(v) + 5);
-    g.strokeStyle = '#dce2dd';
+    g.strokeStyle = themeColor('line');
     g.beginPath();
     g.moveTo(80, y(v));
     g.lineTo(924, y(v));

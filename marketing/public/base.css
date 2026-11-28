@@ -6,6 +6,26 @@
   --paper: #fff;
   --wash: #f5f7f2;
   --accent: #d7ed9d;
+  /* Every stylesheet colours through these, so a host can restyle the workspace by redefining them. */
+  --line-strong: #bbc9be;
+  --on-brand: #fff;
+  --on-accent: #173f35;
+  --subtle: #f0f4ef;
+  --focus: #6d943b;
+  --inverse: #182d25;
+  --on-inverse: #fff;
+  --danger: #9d2923;
+  --danger-bg: #fff4f2;
+  --danger-ink: #8d2e2c;
+  --danger-line: #d9a9a7;
+  --ok: #2f7a35;
+  --ok-bg: #e4f2e7;
+  --ok-ink: #235330;
+  --warn-bg: #fff8e8;
+  --warn-ink: #5b4310;
+  --warn-line: #e2c58b;
+  --info-bg: #eef1fc;
+  --info-ink: #3d5082;
   color-scheme: light;
   font:
     15px/1.55 'Inter',
@@ -57,29 +77,29 @@ button,
 .button {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--paper);
   padding: 0.52rem 0.85rem;
   color: var(--ink);
   text-decoration: none;
 }
 button:hover:not(:disabled),
 .button:hover {
-  border-color: #799587;
+  border-color: var(--muted);
 }
 button.primary,
 .button.primary {
   background: var(--brand);
   border-color: var(--brand);
-  color: white;
+  color: var(--on-brand);
   font-weight: 650;
 }
 input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
 select,
 textarea {
-  border: 1px solid #bbc9be;
+  border: 1px solid var(--line-strong);
   border-radius: 7px;
   padding: 0.57rem 0.7rem;
-  background: white;
+  background: var(--paper);
   color: var(--ink);
   max-width: 100%;
   min-width: 0;
@@ -91,7 +111,7 @@ a {
   color: var(--brand);
 }
 :focus-visible {
-  outline: 3px solid #6d943b;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 button,
@@ -155,7 +175,7 @@ label.field,
   display: inline-grid;
   place-items: center;
   background: var(--accent);
-  color: #24472e;
+  color: var(--on-accent);
   border-radius: 10px;
   letter-spacing: -0.14em;
   padding-right: 0.12em;
@@ -207,8 +227,8 @@ label.field,
   gap: 0.78rem;
 }
 .nav-group a[aria-current='page'] {
-  background: #d7ed9d;
-  color: #173f35;
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 700;
 }
 .nav-group a:hover {
@@ -281,12 +301,12 @@ label.field,
   max-width: 90vw;
   border-radius: 8px;
   padding: 0.65rem 1rem;
-  background: #182d25;
-  color: white;
+  background: var(--inverse);
+  color: var(--on-inverse);
   box-shadow: 0 3px 15px #0002;
 }
 .error {
-  color: #9d2923;
+  color: var(--danger);
   margin: 0;
 }
 .auth {
@@ -329,7 +349,7 @@ label.field,
 .secret-output {
   overflow-wrap: anywhere;
   user-select: all;
-  background: #edf5e5;
+  background: var(--subtle);
   padding: 0.75rem;
   border-radius: 7px;
 }
@@ -373,8 +393,8 @@ label.field,
   color: var(--muted);
 }
 .shortcut:first-child {
-  background: #e0edc5;
-  border-color: #c5d4af;
+  background: color-mix(in srgb, var(--accent) 70%, var(--paper));
+  border-color: var(--accent);
 }
 .home-date {
   font-variant-numeric: tabular-nums;
@@ -438,13 +458,13 @@ label.field,
 
 .feed-table-scroll { overflow-x: auto; }
 .feed-table { width: 100%; border-collapse: collapse; }
-.feed-table th, .feed-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4df; }
+.feed-table th, .feed-table td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 /* Banned-expression warnings shared by the composer and the card, scene and clip editors. */
 .banned-box {
   padding: 0.75rem 1rem;
-  border: 1px solid #e2c58b;
-  background: #fff8e8;
-  color: #5b4310;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
   border-radius: 0.6rem;
   margin-bottom: 0.85rem;
   display: grid;

@@ -8,7 +8,7 @@
 .voice-tabs button[aria-pressed='true'] {
   background: var(--brand);
   border-color: var(--brand);
-  color: white;
+  color: var(--on-brand);
 }
 .voice-grid {
   display: grid;
@@ -67,7 +67,7 @@
 }
 .voice-warnings strong {
   flex-basis: 100%;
-  color: #92462d;
+  color: var(--danger);
 }
 .voice-warnings button {
   padding: 4px 8px;

@@ -10,7 +10,7 @@
 .video-studio > p,
 .video-studio form p,
 .vc-job small {
-  color: #53645c;
+  color: var(--muted);
   line-height: 1.5;
 }
 .video-studio > p {
@@ -30,14 +30,14 @@
 .vc-original,
 .vc-options,
 .vc-history {
-  background: white;
+  background: var(--paper);
   padding: clamp(1rem, 2.5vw, 1.5rem);
-  border: 1px solid #d5dcd7;
+  border: 1px solid var(--line);
   border-radius: 0.85rem;
   min-width: 0;
 }
 .vc-discovery {
-  border-top: 1px solid #d5dcd7;
+  border-top: 1px solid var(--line);
   padding-top: 1rem;
   display: grid;
   gap: 0.75rem;
@@ -54,9 +54,9 @@
 }
 .vc-modes button,
 .vs-workspace button {
-  border: 1px solid #cdd7cf;
-  background: white;
-  color: #192b23;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
   border-radius: 0.45rem;
   padding: 0.55rem 0.8rem;
   font: inherit;
@@ -65,9 +65,9 @@
 .vc-modes [aria-pressed='true'],
 .vs-timeline [aria-pressed='true'],
 .vs-workspace [data-render] {
-  background: #214c38;
-  color: white;
-  border-color: #214c38;
+  background: var(--brand);
+  color: var(--on-brand);
+  border-color: var(--brand);
 }
 .vs-workspace button:disabled {
   opacity: 0.5;
@@ -76,9 +76,9 @@
 .vs-library,
 .vs-controls,
 .vs-results {
-  background: white;
+  background: var(--paper);
   padding: 1.1rem;
-  border: 1px solid #d5dcd7;
+  border: 1px solid var(--line);
   border-radius: 0.85rem;
   min-width: 0;
 }
@@ -120,7 +120,7 @@
   min-width: 0;
   font: inherit;
   padding: 0.5rem;
-  border: 1px solid #cdd7cf;
+  border: 1px solid var(--line-strong);
   border-radius: 0.45rem;
 }
 .vs-workspace input[type='color'] {
@@ -131,7 +131,7 @@
 }
 .vs-controls p,
 .vs-workspace small {
-  color: #53645c;
+  color: var(--muted);
 }
 .vs-preview {
   justify-self: center;
@@ -178,13 +178,13 @@
   display: grid;
   gap: 0.35rem;
   padding: 0.75rem 0;
-  border-bottom: 1px solid #d5dcd7;
+  border-bottom: 1px solid var(--line);
 }
 .vc-discovery [data-candidates] section + section {
   margin-top: 1rem;
 }
 .vc-discovery small {
-  color: #53645c;
+  color: var(--muted);
 }
 .vc-editor label.vc-check {
   display: flex;
@@ -210,11 +210,11 @@
 .vc-editor button,
 .vc-history button {
   font: inherit;
-  border: 1px solid #cdd7cf;
+  border: 1px solid var(--line-strong);
   border-radius: 0.45rem;
   padding: 0.55rem 0.7rem;
-  background: white;
-  color: #192b23;
+  background: var(--paper);
+  color: var(--ink);
 }
 .vc-editor input,
 .vc-editor select {
@@ -255,7 +255,7 @@
   font-size: 0.78rem;
 }
 .vc-options details {
-  border-block: 1px solid #d5dcd7;
+  border-block: 1px solid var(--line);
   padding-block: 0.75rem;
 }
 .vc-options details > label,
@@ -263,9 +263,9 @@
   margin-top: 0.65rem;
 }
 .vc-options button.vc-primary {
-  color: white;
-  background: #214c38;
-  border-color: #214c38;
+  color: var(--on-brand);
+  background: var(--brand);
+  border-color: var(--brand);
   justify-self: start;
 }
 .vc-history {
@@ -280,7 +280,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.8rem 0;
-  border-top: 1px solid #d5dcd7;
+  border-top: 1px solid var(--line);
 }
 .vc-job > div {
   display: grid;
@@ -297,7 +297,7 @@
   font-size: 0.85rem;
 }
 .vc-job .vc-error {
-  color: #923b31;
+  color: var(--danger);
 }
 @media (max-width: 760px) {
   .vc-editor {
@@ -308,14 +308,14 @@
   }
 }
 
-.vc-export { width: min(32rem, 92vw); max-height: 90vh; overflow: auto; padding: 1.5rem; border: 1px solid #ccd4ce; border-radius: .75rem; }
+.vc-export { width: min(32rem, 92vw); max-height: 90vh; overflow: auto; padding: 1.5rem; border: 1px solid var(--line); border-radius: .75rem; }
 .vc-export::backdrop { background: rgb(19 36 27 / .55); }
 .vc-export video { width: 100%; max-height: 25vh; background: #14221c; border-radius: .4rem; }
 .vc-export [role=status]:empty { display: none; }
 .vs-plan {
-  background: white;
+  background: var(--paper);
   padding: 1.1rem;
-  border: 1px solid #d5dcd7;
+  border: 1px solid var(--line);
   border-radius: 0.85rem;
   margin-bottom: 1rem;
   min-width: 0;
@@ -340,7 +340,7 @@
   margin: 0;
 }
 .vp-step fieldset {
-  border: 1px solid #d5dcd7;
+  border: 1px solid var(--line);
   border-radius: 0.5rem;
   padding: 0.6rem 0.75rem;
   display: grid;
@@ -374,9 +374,9 @@
   justify-self: start;
 }
 .vs-workspace [data-plan-start] {
-  background: #214c38;
-  color: white;
-  border-color: #214c38;
+  background: var(--brand);
+  color: var(--on-brand);
+  border-color: var(--brand);
 }
 @media (max-width: 960px) {
   .vp-grid {

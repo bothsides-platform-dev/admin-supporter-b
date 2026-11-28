@@ -106,7 +106,7 @@
 }
 .ce button.ce-main,
 .ce-pages button[aria-pressed='true'] {
-  color: white;
+  color: var(--on-brand);
   background: var(--brand, #17574e);
   border-color: var(--brand, #17574e);
 }
@@ -145,7 +145,7 @@
   padding: 0;
 }
 .ce p[data-errors]:not(:empty) {
-  color: #9d352e;
+  color: var(--danger);
   margin: 12px 0;
 }
 .ce-collection small {
@@ -192,7 +192,7 @@
 .ce-preview {
   display: grid;
   place-items: center;
-  background: #e7e8e4;
+  background: var(--subtle);
   padding: 22px;
   min-height: 280px;
   border-radius: 8px;
@@ -297,7 +297,7 @@
 .ce button.ce-danger {
   justify-self: start;
   background: transparent;
-  color: #943a2d;
+  color: var(--danger);
 }
 @media (max-width: 780px) {
   .ce-layout {

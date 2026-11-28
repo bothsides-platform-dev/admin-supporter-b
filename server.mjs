@@ -37,15 +37,24 @@ if (dataDir) {
       throw new Error('MARKETING_DATA_DIR와 MARKETING_ENV_FILE에는 절대 경로가 필요합니다.');
     // A marketing module that fails to load must leave the admin console running.
     const { mountMarketing } = await import('./marketing/server/embedded.js');
+    // Only this listener can ask; each route still checks the admin's login, second factor and permission.
+    const ask = (path, cookie) => fetch('http://127.0.0.1:' + server.address().port + path, {
+      headers: { cookie, 'x-admin-marketing-token': sessionKey },
+      redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
     marketing = mountMarketing({
       server,
       dataDir,
       origin: process.env.AUTH_URL || process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
       env: envFile ? parseEnv(await readFile(envFile, 'utf8')) : {},
-      verifyAdmin: cookie => fetch('http://127.0.0.1:' + server.address().port + '/api/marketing/session', {
-        headers: { cookie, 'x-admin-marketing-token': sessionKey },
-        redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      }),
+      verifyAdmin: cookie => ask('/api/marketing/session', cookie),
+      // The workspace wears the console's sidebar, colours and typeface.
+      shell: {
+        load: cookie => ask('/api/marketing/shell', cookie),
+        // Tailwind's @theme block holds the light tokens; a browser reads them from :root.
+        tokens: (await readFile(new URL('./styles/tokens.css', import.meta.url), 'utf8')).replace('@theme {', ':root {'),
+        font: fileURLToPath(new URL('./public/fonts/PretendardVariable.woff2', import.meta.url)),
+      },
     });
   } catch (error) {
     console.error('마케팅툴을 시작할 수 없습니다.', error.message);

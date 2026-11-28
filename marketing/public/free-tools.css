@@ -1,9 +1,9 @@
 .free-tools {
-  --ft-line: #d5dcd7;
-  --ft-text: #192b23;
-  --ft-muted: #53645c;
-  --ft-ink: #214c38;
-  --ft-wash: #eff4ef;
+  --ft-line: var(--line);
+  --ft-text: var(--ink);
+  --ft-muted: var(--muted);
+  --ft-ink: var(--brand);
+  --ft-wash: var(--subtle);
   max-width: 1060px;
   color: var(--ft-text);
 }
@@ -32,7 +32,7 @@
   padding: 0.6rem 0.85rem;
   border: 1px solid var(--ft-line);
   border-radius: 0.55rem;
-  background: white;
+  background: var(--paper);
   color: var(--ft-text);
   cursor: pointer;
 }
@@ -42,7 +42,7 @@
 }
 .free-tools .ft-primary,
 .ft-picker button[aria-pressed='true'] {
-  color: white;
+  color: var(--on-brand);
   border-color: var(--ft-ink);
   background: var(--ft-ink);
 }
@@ -74,7 +74,7 @@
   min-width: 0;
 }
 .ft-controls {
-  background: white;
+  background: var(--paper);
   display: grid;
   gap: 1rem;
   align-content: start;
@@ -126,7 +126,7 @@
   padding: 0.65rem 0.7rem;
   border: 1px solid var(--ft-line);
   border-radius: 0.45rem;
-  background: white;
+  background: var(--paper);
   color: inherit;
 }
 .ft-field input[type='color'] {

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { MFA_COOKIE_NAME } from '@/lib/auth/mfa-cookie';
+import { fromMarketingHost } from '@/lib/server/marketing-host';
 
 export async function GET(request: Request) {
-  const expected = process.env.ADMIN_MARKETING_INTERNAL_TOKEN;
-  if (!expected || request.headers.get('x-admin-marketing-token') !== expected) {
+  if (!fromMarketingHost(request)) {
     return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
   const { adminUserId, adminId } = await requireAdminPermission('marketing.manage');

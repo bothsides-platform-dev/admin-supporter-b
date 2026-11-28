@@ -126,13 +126,13 @@ textarea.post-control {
 .post-button.primary {
   background: var(--brand, #235d49);
   border-color: var(--brand, #235d49);
-  color: #fff;
+  color: var(--on-brand);
 }
 .post-chip[aria-pressed='true'],
 .post-tab[aria-pressed='true'] {
   color: var(--brand, #235d49);
   border-color: var(--brand, #235d49);
-  background: color-mix(in srgb, var(--brand, #235d49) 8%, white);
+  background: color-mix(in srgb, var(--brand, #235d49) 8%, var(--paper));
 }
 .post-chip {
   border-radius: 16px;
@@ -151,12 +151,12 @@ textarea.post-control {
 }
 .post-count.over,
 .post-error {
-  color: #932f2b;
+  color: var(--danger);
 }
 .post-error {
   padding: 0.8rem 1rem;
-  border: 1px solid #d9a9a7;
-  background: #fff4f2;
+  border: 1px solid var(--danger-line);
+  background: var(--danger-bg);
   border-radius: 0.6rem;
   margin-bottom: 0.85rem;
 }
@@ -190,7 +190,7 @@ textarea.post-control {
   border: 1px solid var(--line, #d9dfda);
   border-radius: 0.8rem;
   padding: 0.95rem;
-  background: #fff;
+  background: var(--paper);
 }
 .post-preview-byline {
   flex-wrap: nowrap;
@@ -302,22 +302,22 @@ textarea.post-control {
   display: inline-flex;
   padding: 0.17rem 0.43rem;
   border-radius: 0.35rem;
-  background: #edf0ee;
-  color: #424c45;
+  background: var(--subtle);
+  color: var(--muted);
   font-size: 0.75rem;
   font-weight: 600;
 }
 .post-status[data-status='scheduled'] {
-  background: #eef1fc;
-  color: #3d5082;
+  background: var(--info-bg);
+  color: var(--info-ink);
 }
 .post-status[data-status='published'] {
-  background: #e4f2e7;
-  color: #235330;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
 }
 .post-status[data-status='failed'] {
-  background: #ffebe9;
-  color: #8d2e2c;
+  background: var(--danger-bg);
+  color: var(--danger-ink);
 }
 .post-calendar-bar {
   display: flex;
@@ -365,7 +365,7 @@ textarea.post-control {
   min-height: 2.3rem;
 }
 .post-calendar-cell.other-month {
-  background: #f5f6f5;
+  background: var(--subtle);
 }
 .post-button.post-cell-create {
   border: none;
@@ -395,8 +395,8 @@ textarea.post-control {
   white-space: nowrap;
   text-align: left;
   font-size: 0.75rem;
-  background: #e8f1ea;
-  color: #203e2a;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
   border: 0;
   padding: 0.3rem;
 }
@@ -450,11 +450,11 @@ textarea.post-control {
   cursor: pointer;
 }
 .approval-view ins {
-  background: #e4f3e5;
+  background: var(--ok-bg);
   text-decoration: none;
 }
 .approval-view del {
-  background: #f9e7e3;
+  background: var(--danger-bg);
 }
 .post-video-options {
   display: grid;
@@ -479,7 +479,7 @@ textarea.post-control {
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
-  background: #fff8e8;
-  color: #5b4310;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
   overflow-wrap: anywhere;
 }

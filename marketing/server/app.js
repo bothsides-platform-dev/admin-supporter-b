@@ -67,7 +67,7 @@ import { reviewLinkRoute } from './review-links.js';
 import { initAnalytics, handleAnalytics, runAnalyticsQueue } from './analytics.js';
 import { initCompetitors, handleCompetitors, runCompetitorQueue } from './competitors.js';
 import { createMcpHttp, isMcpDiscovery } from './mcp-http.js';
-import { adminIdentity, adminPath } from './support-b-admin.js';
+import { adminDocument, adminIdentity, adminPath, adminShell } from './support-b-admin.js';
 import { fail, publicBase } from './common.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -116,7 +116,7 @@ function loadKey(dir) {
 
 export function createApp(options = {}) {
   const env = options.env || process.env;
-  const { verifyAdmin } = options;
+  const { verifyAdmin, shell } = options;
   const basePath = verifyAdmin ? adminPath : '';
   const dataDir = resolve(options.dataDir || env.DATA_DIR || 'data');
   mkdirSync(join(dataDir, 'media'), { recursive: true, mode: 0o700 });
@@ -337,6 +337,8 @@ export function createApp(options = {}) {
           );
         const ctx = { ...base, req, res, send, url, method, pathname, body: {} };
         Object.assign(ctx, admin || identify(ctx));
+        if (admin && shell && pathname === '/api/admin-shell' && method === 'GET')
+          return send(200, await adminShell(shell.load, req));
         if (
           /^\/oauth\/(threads|linkedin|x|facebook|instagram|youtube|tiktok)\/callback$/.test(pathname) &&
           method === 'GET'
@@ -359,6 +361,14 @@ export function createApp(options = {}) {
         return await workspaceRequest(ctx);
       }
       if (!['HEAD', 'GET'].includes(method)) fail(405, '요청 방식을 확인해 주세요.');
+      if (shell && pathname === '/admin-tokens.css') {
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+        return res.end(method === 'HEAD' ? undefined : shell.tokens);
+      }
+      if (shell && pathname === '/admin-font.woff2') {
+        res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
+        return res.end(method === 'HEAD' ? undefined : await readFile(shell.font));
+      }
       const name = pathname === '/' ? 'index.html' : pathname.slice(1);
       const filename = resolve(publicDir, name);
       if (
@@ -368,7 +378,8 @@ export function createApp(options = {}) {
       )
         fail(404, '페이지를 찾을 수 없습니다.');
       res.writeHead(200, { 'Content-Type': types[extname(filename)] });
-      res.end(method === 'HEAD' ? undefined : await readFile(filename));
+      if (method === 'HEAD') return res.end();
+      res.end(shell && name === 'index.html' ? adminDocument(await readFile(filename, 'utf8')) : await readFile(filename));
     } catch (err) {
       if (res.headersSent || res.destroyed) return;
       const capacity = /^billing_capacity:(seats|accounts|spaces|keywords|storage|sources)$/.exec(

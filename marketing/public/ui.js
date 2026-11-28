@@ -55,3 +55,6 @@ export function actionButton(label, task, notify) {
     }
   });
 }
+// Canvas drawings take their text and rule colours from the page's theme.
+export const themeColor = (name) =>
+  getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim();

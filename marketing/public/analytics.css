@@ -70,10 +70,10 @@
 }
 .an .an-main {
   background: var(--brand);
-  color: white;
+  color: var(--on-brand);
 }
 .an p[data-error] {
-  color: #94362d;
+  color: var(--danger);
 }
 .an p[data-error]:empty {
   display: none;
@@ -100,7 +100,7 @@
   margin-top: 14px;
 }
 .an-metrics article {
-  background: #f0f4ef;
+  background: var(--subtle);
   border-radius: 8px;
   padding: 13px;
 }

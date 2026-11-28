@@ -18,7 +18,7 @@
 }
 .ib-controls > span {
   margin-right: 0.45rem;
-  color: #52625b;
+  color: var(--muted);
   font-size: 0.88rem;
 }
 .ib-filters {
@@ -39,7 +39,7 @@
 }
 .ib-info,
 .ib-status {
-  color: #50635a;
+  color: var(--muted);
   font-size: 0.88rem;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -55,9 +55,9 @@
 }
 .ib-list,
 .ib-detail {
-  border: 1px solid #d5ded7;
+  border: 1px solid var(--line);
   border-radius: 0.85rem;
-  background: white;
+  background: var(--paper);
   padding: 1rem;
   min-width: 0;
 }
@@ -66,7 +66,7 @@
   align-items: flex-start;
   gap: 0.55rem;
   padding: 0.55rem 0;
-  border-bottom: 1px solid #e2e8e3;
+  border-bottom: 1px solid var(--line);
 }
 .ib-list article:last-child {
   border: 0;
@@ -86,8 +86,8 @@
   overflow-wrap: anywhere;
 }
 .ib-item[aria-pressed='true'] {
-  border-color: #44725a;
-  background: #f0f5f1;
+  border-color: var(--brand);
+  background: var(--subtle);
 }
 .ib-item strong {
   white-space: pre-line;
@@ -97,7 +97,7 @@
 .ib-history small,
 .ib-detail > small {
   font-size: 0.79rem;
-  color: #53665b;
+  color: var(--muted);
 }
 .ib-detail {
   display: grid;
@@ -109,9 +109,9 @@
 }
 .ib-detail blockquote {
   margin: 0.2rem 0;
-  border-left: 3px solid #619779;
+  border-left: 3px solid var(--brand);
   padding: 0.5rem 0.85rem;
-  background: #eff5ef;
+  background: var(--subtle);
 }
 .ib-detail p,
 .ib-history p {
@@ -128,7 +128,7 @@
 }
 .ib-history > div {
   padding: 0.55rem 0.7rem;
-  border: 1px solid #dde4dd;
+  border: 1px solid var(--line);
   border-radius: 0.45rem;
 }
 .ib-candidates {

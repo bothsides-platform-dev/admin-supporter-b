@@ -13,13 +13,17 @@ import {
 import { renderFeeds } from './feeds.js';
 const app = document.querySelector('#app'),
   notice = document.querySelector('#notice');
+// Inside the Support-B admin console the server marks the document, and the workspace wears its shell.
+const inConsole = 'console' in document.documentElement.dataset;
 const mark = () =>
-  el(
-    'div',
-    { className: 'wordmark' },
-    el('span', { className: 'brand-icon', 'aria-hidden': 'true' }, '◧'),
-    '온에어 스튜디오',
-  );
+  inConsole
+    ? el('strong', { className: 'side-title' }, '마케팅툴')
+    : el(
+        'div',
+        { className: 'wordmark' },
+        el('span', { className: 'brand-icon', 'aria-hidden': 'true' }, '◧'),
+        '온에어 스튜디오',
+      );
 const groups = [
   [
     '콘텐츠',
@@ -70,7 +74,8 @@ const groups = [
   ],
 ];
 const workspaceKey = appPath('/') === '/' ? 'workspace' : 'onair.workspace';
-let currentSession = { user: null, workspaces: [] },
+let consoleShell,
+  currentSession = { user: null, workspaces: [] },
   selected = localStorage.getItem(workspaceKey) || '',
   authView = 'login',
   generation = 0,
@@ -362,12 +367,12 @@ async function render() {
       'aside',
       { className: 'side' },
       mark(),
-      selectWs,
+      inConsole && currentSession.workspaces.length < 2 ? null : selectWs,
       makeNav(view,workspace),
-      el(
+      inConsole ? null : el(
         'div',
         { className: 'side-bottom' },
-        currentSession.adminConsole ? el('a', { href: '/' }, '관리자 콘솔로 돌아가기') : button('로그아웃', async () => {
+        button('로그아웃', async () => {
           try {
             await json('/api/logout', { method: 'POST' });
             openingPost = null;
@@ -387,6 +392,7 @@ async function render() {
       el(
         'div',
         { className: 'layout' },
+        consoleShell?.(),
         el('div', { className: 'mobile-menu' }, mark(), toggle),
         side,
         root,
@@ -504,6 +510,13 @@ if ('serviceWorker' in navigator)
   navigator.serviceWorker.register(appPath('/sw.js'), { type: 'module' }).catch(() => {});
 try {
   await loadSession();
+  if (inConsole) {
+    const [{ adminSidebar }, menu] = await Promise.all([
+      import('./admin-shell.js'),
+      json('/api/admin-shell').catch(() => null),
+    ]);
+    consoleShell = () => adminSidebar(menu);
+  }
   await render();
 } catch (err) {
   app.replaceChildren(

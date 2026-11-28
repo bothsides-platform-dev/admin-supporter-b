@@ -39,7 +39,7 @@
   border-radius: 12px;
 }
 .rk-info {
-  background: #f0f4ef;
+  background: var(--subtle);
 }
 .rk-info p,
 .rk-panel > p {
@@ -56,7 +56,7 @@
 }
 .rk [data-error],
 .rk .rk-danger {
-  color: #953c36;
+  color: var(--danger);
 }
 .rk button,
 .rk-file,
@@ -78,7 +78,7 @@
 }
 .rk button.rk-main {
   background: var(--brand, #245d50);
-  color: white;
+  color: var(--on-brand);
   border-color: var(--brand, #245d50);
 }
 .rk button:disabled {
@@ -217,20 +217,20 @@
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 0.74rem;
-  background: #e6efe4;
-  color: #2d5a2a;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
 }
 .rk-badge.rk-place {
-  background: #f3ecd9;
-  color: #6b5414;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .rk-badge.rk-shop {
   background: #ebe6f5;
   color: #4b3d7a;
 }
 .rk-badge.rk-cafe {
-  background: #e3eef4;
-  color: #245069;
+  background: var(--info-bg);
+  color: var(--info-ink);
 }
 .rk-none,
 .rk-out {
@@ -240,10 +240,10 @@
   font-size: 0.78rem;
 }
 .rk-up {
-  color: #2f7a35;
+  color: var(--ok);
 }
 .rk-down {
-  color: #b0413a;
+  color: var(--danger);
 }
 .rk-daily td small {
   display: inline;
