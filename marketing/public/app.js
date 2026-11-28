@@ -190,6 +190,8 @@ function auth() {
     ),
   );
 }
+// Selling the product has no place in the admin console's own workspace.
+const consoleHidden = ['billing', 'affiliate', 'tools'];
 function makeNav(view,workspace) {
   return el(
     'nav',
@@ -199,7 +201,7 @@ function makeNav(view,workspace) {
         'div',
         { className: 'nav-group' },
         el('small', {}, label),
-        ...items.filter(([id])=>id!=='ranks'||workspace?.role!=='client'||['view','manage'].includes(workspace.rankAccess)).map(([id, name, icon]) => {
+        ...items.filter(([id])=>!(inConsole&&consoleHidden.includes(id))&&(id!=='ranks'||workspace?.role!=='client'||['view','manage'].includes(workspace.rankAccess))).map(([id, name, icon]) => {
           const a = el(
             'a',
             { href: '#' + id },

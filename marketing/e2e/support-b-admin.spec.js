@@ -49,6 +49,9 @@ test('관리자 메뉴 경로에서 원고를 저장하고 다시 열 수 있다
     await expect(menu.getByRole('link', { name: '입점 심사' })).toHaveAttribute('href', '/review');
     await expect(menu.getByLabel('대기 3건')).toHaveText('3');
     await expect(page.getByRole('link', { name: '서포트비 어드민' })).toHaveAttribute('href', '/');
+    const workspaceMenu = page.getByRole('navigation', { name: '워크스페이스 메뉴' });
+    await expect(workspaceMenu.getByRole('link', { name: '내 계정' })).toBeVisible();
+    await expect(workspaceMenu.getByRole('link', { name: /요금제|제휴|무료 도구/ })).toHaveCount(0);
     await expect(page.locator('.admin-account')).toContainText('운영자editor@example.test');
     await expect(page.locator('form[action="/logout"][method="post"]').getByRole('button', { name: '로그아웃' })).toBeVisible();
     const surface = () => page.locator('.admin-side').evaluate(node => getComputedStyle(node).backgroundColor);
