@@ -13,6 +13,7 @@ export const ADMIN_NAVIGATION: { label: string; items: AdminNavigationItem[] }[]
     { href: '/pg-status', label: 'PG사별 현황', permission: 'data.view' },
     { href: '/observability', label: '시스템 관측', permission: 'observability.view' },
     { href: '/guest-journeys', label: '견적 작성 여정', permission: 'data.view' },
+    { href: '/docs-chat', label: '문서 사이트 대화', permission: 'data.view' },
     { href: '/marketing/', label: '마케팅툴', permission: 'marketing.manage', fullPage: true },
   ] },
   { label: '심사 업무', items: [
