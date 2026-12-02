@@ -4,7 +4,7 @@ import { editionControls } from './creative-editions.js';
 import { mountCarouselAi } from './carousel-ai.js';
 import { stockPicker, photoCredit } from './stock.js';
 import { brandSettings, checkSections, paintBanned, selectText } from './banned-panel.js';
-import { deckProblems, placeInText } from './required-phrases.js';
+import { cardFooter, deckProblems, draftPhraseRules, placeInText } from './required-phrases.js';
 import { confirmPhrases, paintPhrases } from './phrase-check.js';
 
 const dimensions = { square: 1080, portrait: 1350, tall: 1440, story: 1920 };
@@ -276,13 +276,9 @@ export async function drawSlide(deck, index) {
   if (design.footer) {
     ctx.fillStyle = design.foreground;
     ctx.font = `500 24px ${sans}`;
-    let lines = wrapLines(ctx, design.footer, width);
-    if (lines.length > 2) {
-      let second = lines[1];
-      while (second && ctx.measureText(second + '…').width > width) second = [...second].slice(0, -1).join('');
-      lines = [lines[0], second + '…'];
-    }
-    lines.forEach((line, i) => ctx.fillText(line, margin, h - margin - 78 + i * 30));
+    cardFooter(design.footer).lines.forEach((line, i) => {
+      ctx.fillText(line, margin, h - margin - 78 + i * 30, width);
+    });
   }
   ctx.fillStyle = design.accent;
   ctx.fillRect(margin, h - margin - 6, (width * (index + 1)) / slides.length, 6);
@@ -433,8 +429,7 @@ export async function renderCarousels(
 ) {
   const readOnly = workspace?.role === 'client';
   const reviews = (await api('/api/creative-reviews')).enabled;
-  const brand = readOnly ? { terms: [], phrases: [] } : await brandSettings(api),
-    terms = brand.terms;
+  let brand = { terms: [], phrases: [] };
   let deck,
     selected = 0,
     dirty = false,
@@ -442,6 +437,8 @@ export async function renderCarousels(
     listVersion = 0,
     busy = false;
   let pendingCreation, channel, copyByChannel, audioFile;
+  let phraseRules = brand.phrases;
+  const missingPhrases = () => deckProblems(deck, phraseRules, deck.phraseLanguage);
   function rememberCopy() {
     if (!channel || !$('[data-copy="title"]')) return;
     copyByChannel[channel] = readCopy();
@@ -511,9 +508,7 @@ export async function renderCarousels(
         if (!readOnly) await persist();
         return deck;
       },
-      open: async (id) => {
-        edit(await api('/api/carousels/' + id), false);
-      },
+      open: async (id) => edit(await api('/api/carousels/' + id), false),
       notify,
     });
     fillCopy();
@@ -751,16 +746,18 @@ export async function renderCarousels(
       ]),
       { label: '브랜드 이름', text: deck.design.brand ?? '', jump: at(null, '[data-design="brand"]') },
     ];
-    paintBanned(box, checkSections(terms, sections), '줄을 누르면 해당 글로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.');
-    paintPhrases($('[data-phrases]'), deckProblems(deck, brand.phrases), (p) => {
+    paintBanned(box, checkSections(brand.terms, sections), '줄을 누르면 해당 글로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.');
+    paintPhrases($('[data-phrases]'), missingPhrases(), (p) => {
       selected = p.index;
       structure();
       $('[data-key="body"]').focus();
     });
   }
-  const edit = (record, changed) => {
+  const edit = async (record, changed) => {
+    if (!readOnly) brand = await brandSettings(api);
     selected = 0;
     deck = record;
+    phraseRules = draftPhraseRules(brand.phrases, record.unplacedPhrases);
     dirty = changed;
     pendingCreation = null;
     channel = 'douyin';
@@ -916,7 +913,7 @@ export async function renderCarousels(
         video: '그래도 내려받기',
         compose: '그래도 게시물 만들기',
       }[action];
-      if (output && !readOnly && !(await confirmPhrases(deckProblems(deck, brand.phrases), output))) return;
+      if (output && !readOnly && !(await confirmPhrases(missingPhrases(), output))) return;
       if (['zip', 'pdf', 'channel-zip', 'request', 'request-channel', 'video'].includes(action)) {
         const enabled = (await api('/api/creative-reviews')).enabled;
         if (enabled || action === 'video') await persist();
@@ -950,10 +947,7 @@ export async function renderCarousels(
           approvedCopy = checked.details;
         }
       }
-      if (record) {
-        edit(await api('/api/carousels/' + encodeURIComponent(record)), false);
-        return;
-      }
+      if (record) return edit(await api('/api/carousels/' + encodeURIComponent(record)), false);
       if (page !== undefined) {
         selected = Number(page);
         structure();
@@ -963,18 +957,14 @@ export async function renderCarousels(
         if (!dirty || window.confirm('저장하지 않은 수정을 닫고 목록으로 갈까요?')) await list();
         return;
       }
-      if (action === 'blank') {
-        edit(newDeck(), true);
-        return;
-      }
+      if (action === 'blank') return edit(newDeck(), true);
       if (action === 'ai' || action === 'text') {
         const source = $('[data-source]').value.trim();
         if (!source) throw new Error('원문 또는 주제를 먼저 입력하세요.');
-        edit(
+        return edit(
           await api('/api/carousels/generate', { method: 'POST', body: { mode: action, source } }),
           true,
         );
-        return;
       }
       if (action === 'channel-ai') {
         const generated = await api('/api/carousels/export-copy', {
@@ -1073,7 +1063,7 @@ export async function renderCarousels(
           openPost({
             title: deck.title,
             // Caption phrases go at the end of the post text.
-            text: placeInText(deck.slides[0].heading, brand.phrases.filter((p) => p.at === 'caption')),
+            text: placeInText(deck.slides[0].heading, brand.phrases.filter((p) => p.at === 'caption'), deck.phraseLanguage),
             targets: [{ channel: 'instagram', media }],
             status: 'draft',
           });

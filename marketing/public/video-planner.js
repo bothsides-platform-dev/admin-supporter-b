@@ -184,7 +184,7 @@ export function mountPlanner(root, { api, source, canNarrate, managed, posts, me
       [planKey, planRequest] = requestFor(body, planKey, planRequest);
       const plan = await api('/api/videos/scenes/plan', { method: 'POST', body: { ...body, requestId: planRequest } });
       planKey = '';
-      apply(plan);
+      await apply(plan);
     });
   if (source) {
     find('[data-plan-source]').value = source.slice(0, 20000);

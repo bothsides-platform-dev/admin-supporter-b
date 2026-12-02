@@ -4,7 +4,7 @@ import {editionControls} from './creative-editions.js';
 import { openVideoExports } from './video-exports.js';
 import { mountPlanner } from './video-planner.js';
 import { brandSettings, checkSections, paintBanned, selectText } from './banned-panel.js';
-import { sceneProblems } from './required-phrases.js';
+import { draftPhraseRules, sceneProblems } from './required-phrases.js';
 import { confirmPhrases, paintPhrases } from './phrase-check.js';
 const escapeHtml = (value) =>
   String(value ?? '').replace(
@@ -57,8 +57,9 @@ export async function renderSceneEditor(
     <p data-status role="status"></p><section class="vs-results"><h2>내보낸 장면 영상</h2><div data-jobs></div></section></div>`;
   const find = (s) => root.querySelector(s),
     all = (s) => [...root.querySelectorAll(s)];
-  const brand = readonly ? { terms: [], phrases: [] } : await brandSettings(api),
-    terms = brand.terms;
+  let brand = readonly ? { terms: [], phrases: [] } : await brandSettings(api);
+  let phraseRules = brand.phrases;
+  const missingPhrases = () => sceneProblems(draft.scenes, phraseRules, draft.phraseLanguage);
   // Each warning line opens the scene and selects the text, as in Posteady's script review.
   function showBanned() {
     if (readonly) return;
@@ -78,10 +79,10 @@ export async function renderSceneEditor(
     ];
     paintBanned(
       find('[data-banned]'),
-      checkSections(terms, sections),
+      checkSections(brand.terms, sections),
       '줄을 누르면 해당 장면으로 이동합니다. 금칙어가 있어도 저장과 내보내기는 막지 않습니다.',
     );
-    paintPhrases(find('[data-phrases]'), sceneProblems(draft.scenes, brand.phrases), (p) => {
+    paintPhrases(find('[data-phrases]'), missingPhrases(), (p) => {
       index = p.index;
       edit();
       find('[data-field=text]').focus();
@@ -98,6 +99,7 @@ export async function renderSceneEditor(
     busy = false;
   function reset() {
     draft = { title: '새 영상', voice: 'none', scenes: [emptyScene()] };
+    phraseRules = brand.phrases;
     index = 0;
     dirty = false;
     requestId = crypto.randomUUID();
@@ -263,6 +265,8 @@ export async function renderSceneEditor(
       title: draft.title,
       voice: draft.voice,
       scenes: draft.scenes,
+      phraseLanguage: draft.phraseLanguage,
+      requestedPhrases: draft.requestedPhrases,
       version: draft.version,
       requestId,
     };
@@ -292,7 +296,11 @@ export async function renderSceneEditor(
     }
   }
   async function open(id) {
-    draft = await api('/api/videos/scenes/' + id);
+    [draft, brand] = await Promise.all([
+      api('/api/videos/scenes/' + id),
+      readonly ? brand : brandSettings(api),
+    ]);
+    phraseRules = draftPhraseRules(brand.phrases, draft.requestedPhrases);
     dirty = false;
     index = 0;
     requestId = crypto.randomUUID();
@@ -405,7 +413,7 @@ export async function renderSceneEditor(
   find('[data-render]').onclick = () =>
     act(async () => {
       // Asked before saving, confirming credits or queueing, as Posteady does before a render.
-      if (!(await confirmPhrases(sceneProblems(draft.scenes, brand.phrases), '그래도 렌더'))) return;
+      if (!(await confirmPhrases(missingPhrases(), '그래도 렌더'))) return;
       if (!draft.id || dirty) await save();
       const maxCredits=await acceptVideoCost(api,'/api/videos/scenes/quote',{projectId:draft.id});
       if(maxCredits===null)return;
@@ -460,10 +468,18 @@ export async function renderSceneEditor(
       run: act,
       discard: () => !dirty || window.confirm('저장하지 않은 장면 편집을 닫고 AI 대본을 새 편집본으로 열까요?'),
       // A plan opens as a new edit so its narration is billed as a first script, not as scene edits.
-      apply(plan) {
+      async apply(plan) {
+        brand = await brandSettings(api);
         const voice = draft.voice !== 'none' ? draft.voice : data.voices[0];
         reset();
-        draft = { title: plan.title, voice: plan.narration ? voice : 'none', scenes: plan.scenes };
+        draft = {
+          title: plan.title,
+          voice: plan.narration ? voice : 'none',
+          scenes: plan.scenes,
+          phraseLanguage: plan.phraseLanguage,
+          requestedPhrases: plan.requestedPhrases,
+        };
+        phraseRules = draftPhraseRules(brand.phrases, [...(plan.requestedPhrases ?? []), ...(plan.unplacedPhrases ?? [])]);
         changed();
         edit();
         // Banned expressions in the plan appear in the shared warning above the editor.

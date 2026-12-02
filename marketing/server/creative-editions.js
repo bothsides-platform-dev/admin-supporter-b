@@ -80,10 +80,15 @@ export function editionRoute(ctx) {
           db.prepare(
             'INSERT INTO carousels(id,workspace_id,title,design,slides,revision,updated_at) VALUES(?,?,?,?,?,1,?)',
           ).run(id, w, source.title, source.design, source.slides, now);
-        else
+        else {
           db.prepare(
             'INSERT INTO video_projects(id,workspace_id,request_id,title,voice,scenes,version,updated) VALUES(?,?,?,?,?,?,1,?)',
           ).run(id, w, randomUUID(), source.title, source.voice, source.scenes, now);
+          db.prepare(
+            `INSERT INTO video_project_phrase_requirements(project_id,requirements)
+             SELECT ?,requirements FROM video_project_phrase_requirements WHERE project_id=?`,
+          ).run(id, source.id);
+        }
         db.prepare(
           'DELETE FROM creative_editions WHERE workspace_id=? AND kind=? AND family=? AND language=?',
         ).run(w, kind, family, locale);

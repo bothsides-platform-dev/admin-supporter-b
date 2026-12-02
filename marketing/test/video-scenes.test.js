@@ -10,7 +10,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { initLibrary } from '../server/library.js';
+import { initPersonas } from '../server/personas.js';
+import { planScenes } from '../server/video-plans.js';
 import { handleVideos, initVideos, runVideoQueue } from '../server/videos.js';
+import { editionRoute, initEditions } from '../server/creative-editions.js';
 
 const exec = promisify(execFile);
 const installed = ['ffmpeg', 'ffprobe', 'rsvg-convert'].every(
@@ -18,13 +21,14 @@ const installed = ['ffmpeg', 'ffprobe', 'rsvg-convert'].every(
     spawnSync(x, [x === 'rsvg-convert' ? '--version' : '-version'], { stdio: 'ignore' }).status === 0,
 );
 const path = '/api/videos/scenes';
-async function setup(t) {
+async function setup(t, beforeInit) {
   const dataDir = await mkdtemp(join(tmpdir(), 'script-video-'));
   await mkdir(join(dataDir, 'media'));
   const db = new DatabaseSync(':memory:');
   db.exec(
     "PRAGMA foreign_keys=ON;CREATE TABLE workspaces(id TEXT PRIMARY KEY); INSERT INTO workspaces VALUES('a'),('b')",
   );
+  beforeInit?.(db);
   initLibrary(db);
   initVideos(db);
   const env = {};
@@ -139,6 +143,84 @@ test('scene drafts isolate workspace images and versions, validate limits and sa
   });
   assert.equal(ctx.db.prepare('select count(*) n from video_speech_cache').get().n, 0);
 });
+
+test('scene projects keep planner language and exact phrases across reopening, legacy saves and language copies', async (t) => {
+  const { route, ctx } = await setup(t, (db) => {
+    db.exec(`CREATE TABLE video_projects(
+      id TEXT PRIMARY KEY, workspace_id TEXT, request_id TEXT, title TEXT, voice TEXT, scenes TEXT,
+      version INTEGER, updated TEXT, UNIQUE(workspace_id,request_id));
+      INSERT INTO video_projects VALUES('legacy','a','original','이전 영상','none','[{"text":"화면"}]',2,'2025-01-01')`);
+  });
+  const legacy = (await route(path + '/legacy')).data;
+  assert.equal(legacy.version, 2);
+  assert.equal(legacy.phraseLanguage, undefined);
+  assert.equal(legacy.requestedPhrases, undefined);
+  // A rolled-back server still uses this positional INSERT against the upgraded database.
+  ctx.db.prepare('INSERT INTO video_projects VALUES(?,?,?,?,?,?,1,?)').run(
+    'after-rollback', 'a', 'old-server', '이전 서버에서 저장', 'none', '[]', '2026-12-02',
+  );
+  assert.equal((await route(path + '/after-rollback')).data.title, '이전 서버에서 저장');
+  initPersonas(ctx.db);
+  ctx.db.prepare("INSERT INTO voice_settings(workspace_id,locales,terms,version,rules) VALUES('a','[]','[]',1,?)")
+    .run(JSON.stringify({ nouns: [{ official: 'A'.repeat(100), wrong: ['Z'] }] }));
+  const plan = await planScenes({
+    ...ctx, workspaceId: 'a',
+    body: {
+      kind: 'prompt', source: '매장 소식', language: '영어', type: 'store', narration: false,
+      cta: { enabled: true, text: 'Z'.repeat(70) }, required: [{ at: 'first', text: 'Open today' }],
+    },
+    generate: async () => JSON.stringify({ title: 'Opening week', scenes: [{ text: 'Visit our store' }] }),
+  });
+  const { phraseLanguage, requestedPhrases } = plan;
+  assert.equal(requestedPhrases.at(-1).text.length, 7000);
+  assert.equal(plan.unplacedPhrases[0].text, requestedPhrases.at(-1).text);
+  const input = { requestId: randomUUID(), title: plan.title, voice: 'none', scenes: plan.scenes };
+  const created = (await route(path, 'POST', { ...plan, ...input })).data;
+  const endpoint = path + '/' + created.id;
+  assert.equal(created.unplacedPhrases, undefined);
+  assert.equal(created.phraseLanguage, phraseLanguage);
+  assert.deepEqual(created.requestedPhrases, requestedPhrases);
+  assert.deepEqual((await route(endpoint)).data, created);
+  assert.deepEqual((await route(path, 'POST', { ...input, phraseLanguage: '일본어' })).data, created);
+  assert.equal((await route(endpoint, 'PUT', { ...input, phraseLanguage, requestedPhrases, version: 1 })).data.version, 1);
+
+  const edited = (await route(endpoint, 'PUT', { ...input, title: '새 제목', version: 1 })).data;
+  assert.equal(edited.version, 2);
+  assert.equal(edited.phraseLanguage, '영어');
+  assert.deepEqual(edited.requestedPhrases, requestedPhrases);
+  assert.deepEqual((await route(path, 'POST', input)).data, edited);
+  assert.deepEqual((await route(endpoint, 'PUT', { ...input, title: '새 제목', version: 1 })).data, edited);
+  await assert.rejects(route(endpoint, 'PUT', { ...edited, version: 1, requestedPhrases: [] }), { status: 409 });
+  ctx.db.exec(`CREATE TEMP TRIGGER reject_phrase_update BEFORE UPDATE ON video_project_phrase_requirements
+    BEGIN SELECT RAISE(ABORT, 'phrase write failed'); END`);
+  await assert.rejects(
+    route(endpoint, 'PUT', { ...edited, title: '저장 중 오류', requestedPhrases: [] }),
+    /phrase write failed/,
+  );
+  assert.deepEqual((await route(endpoint)).data, edited);
+  ctx.db.exec('DROP TRIGGER reject_phrase_update');
+  initEditions(ctx.db);
+  let copy;
+  editionRoute({
+    ...ctx, user: {}, workspaceId: 'a', method: 'POST', pathname: '/api/creative-editions/scenes/' + edited.id,
+    body: { language: 'ja', revision: 2 }, send: (_status, data) => { copy = data; },
+  });
+  const copied = (await route(path + '/' + copy.id)).data;
+  assert.equal(copied.phraseLanguage, '영어');
+  assert.deepEqual(copied.requestedPhrases, requestedPhrases);
+
+  const quote = () => route(path + '/quote', 'POST', { projectId: created.id });
+  const before = await quote();
+  const cleared = (await route(endpoint, 'PUT', { ...edited, requestedPhrases: [] })).data;
+  assert.equal(cleared.version, 3);
+  assert.equal(cleared.phraseLanguage, '영어');
+  assert.equal(cleared.requestedPhrases, undefined);
+  assert.deepEqual(await quote(), before);
+  await assert.rejects(route(endpoint, 'PUT', {
+    ...cleared, requestedPhrases: [{ text: '브랜드 기본', at: 'cover', source: 'brand' }],
+  }), { status: 400 });
+});
+
 test(
   'two timed scenes render actual images, Korean on-screen overlays and a preset voice with one billable request',
   { skip: !installed },

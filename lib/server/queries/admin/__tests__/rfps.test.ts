@@ -189,6 +189,8 @@ describe('getRfpDetail', () => {
     expect(detail!.bids[0]).toMatchObject({
       signupFee: null,
       guaranteeInsurance: null,
+      signupFeeText: '협의 필요',
+      guaranteeInsuranceText: '해당 없음',
       quoteTerms: terms,
       paymentFees: { virtual_account: 0 },
       customFees: {},
@@ -196,22 +198,96 @@ describe('getRfpDetail', () => {
     expect(detail!.bids[0].paymentFees.card).toBeUndefined();
     await client.close();
   });
-  it('알 수 없는 문서 판본은 기존 숫자를 견적 조건으로 추정하지 않는다', async () => {
+  it.each([
+    ['알 수 없는 판본', { _v: 99 }],
+    ['판본 누락', {}],
+    ['정액 수수료 단위 오류', {
+      _v: 2,
+      signupFee: { state: 'confirmed', value: 1 },
+      guaranteeInsurance: { state: 'negotiable' },
+      fees: { virtual_account: { state: 'confirmed', value: 0.2 } },
+    }],
+  ])('%s이면 조건 전체를 미입력으로 읽는다', async (_reason, document) => {
     const client = new PGlite();
+    try {
+      await seedFullRfp(client);
+      await client.query('UPDATE bids SET quote_terms=$1 WHERE id=$2', [
+        JSON.stringify(document),
+        BID_ALPHA_R1,
+      ]);
+      const detail = await getRfpDetail(RFP_ID, drizzle(client));
+      expect(detail?.bids[0]).toMatchObject({
+        signupFee: null,
+        guaranteeInsurance: null,
+        signupFeeText: '미입력',
+        guaranteeInsuranceText: '미입력',
+        paymentFees: {},
+        customFees: {},
+        quoteTerms: { _v: 2, signupFee: { state: 'unset' }, guaranteeInsurance: { state: 'unset' }, fees: {} },
+      });
+      expect(detail?.feeRows.find(row => row.label === '가상계좌')?.cells[0].value).toBe('미입력');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('같은 PG의 v1·v2 재견적을 한 표에서 요청 순서와 판본별 표시로 읽는다', async ({ onTestFinished }) => {
+    const client = new PGlite();
+    onTestFinished(() => client.close());
     await seedFullRfp(client);
+    await client.exec(`
+      UPDATE rfps SET required_payment_methods = '{card,naver_pay,card,virtual_account}',
+        custom_payment_methods = '[{"id":"requested","label":"요청 기타수단"},{"id":"unfilled","label":"미제출 기타수단"}]';
+    `);
+    await client.query(
+      'UPDATE bids SET signup_fee=0, guarantee_insurance=NULL, payment_fees=$1, custom_fees=$2 WHERE id=$3',
+      [
+        JSON.stringify({ card: 0.028, naver_pay: { general: 0.025, sole: 0 }, virtual_account: 300, overseas_card: 0.033 }),
+        JSON.stringify({ 'legacy-extra': 0.012 }),
+        BID_ALPHA_R1,
+      ],
+    );
     await client.query('UPDATE bids SET quote_terms=$1 WHERE id=$2', [
-      JSON.stringify({ _v: 99 }),
-      BID_ALPHA_R1,
+      JSON.stringify({
+        _v: 2,
+        signupFee: { state: 'negotiable' },
+        guaranteeInsurance: { state: 'confirmed', value: 0 },
+        fees: {
+          'card:general': { state: 'confirmed', value: 0.028 },
+          virtual_account: { state: 'confirmed', value: 300 },
+          mobile: { state: 'negotiable' },
+          gift_card: { state: 'confirmed', value: 0.01387654 },
+          requested: { state: 'not_applicable' },
+          'open-extra': { state: 'negotiable' },
+          'confirmed-extra': { state: 'confirmed', value: 0 },
+        },
+      }),
+      BID_ALPHA_R2,
     ]);
     const detail = await getRfpDetail(RFP_ID, drizzle(client));
-    expect(detail!.bids[0]).toMatchObject({
-      signupFee: null,
-      guaranteeInsurance: null,
-      paymentFees: {},
-      customFees: {},
-      quoteTerms: { signupFee: { state: 'unset' } },
-    });
-    await client.close();
+    if (!detail) throw new Error('detail must not be null');
+    expect(detail.bids.slice(0, 2).map(bid => [bid.round, bid.signupFeeText, bid.guaranteeInsuranceText])).toEqual([
+      [1, '0원', '미입력'], [2, '협의 필요', '0원'],
+    ]);
+    const emptyTiers = ['영세', '중소1', '중소2', '중소3', '일반'].map(label => ({ label, value: '미입력' }));
+    expect(detail.feeRows.map(row => row.cells.map(cell => cell.bidId))).toEqual(
+      detail.feeRows.map(() => [BID_ALPHA_R1, BID_ALPHA_R2, BID_BETA_R1]),
+    );
+    expect(detail.feeRows.map(row => [row.label, ...row.cells.slice(0, 2).map(cell => cell.value)])).toEqual([
+      ['카드', '2.80%', { lines: [...emptyTiers.slice(0, 4), { label: '일반', value: '2.8%' }], compact: false }],
+      ['네이버페이',
+        { lines: [{ label: '영세', value: '0.00%' }, { label: '일반', value: '2.50%' }], compact: true },
+        { lines: emptyTiers, compact: false }],
+      ['가상계좌', '300원 (건당)', '300원/건'],
+      ['해외카드', '3.30%', '미입력'],
+      ['상품권', null, '1.387654%'],
+      ['휴대폰결제', null, '협의 필요'],
+      ['요청 기타수단', null, '해당 없음'],
+      ['미제출 기타수단', null, '미입력'],
+      ['legacy-extra', '1.20%', '미입력'],
+      ['confirmed-extra', null, '0%'],
+      ['open-extra', null, '협의 필요'],
+    ]);
   });
 
   it('구매사/작성자/사업자정보/견적/낙찰/첨부를 모두 정규화해 반환한다', async () => {

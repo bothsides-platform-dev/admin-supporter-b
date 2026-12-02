@@ -45,6 +45,23 @@ function profile(db, ws, id) {
   if (!account) fail(404, '선택한 소셜 계정을 찾을 수 없습니다.');
   return account;
 }
+export function brandFor(db, workspaceId) {
+  return (
+    db
+      .prepare(
+        'SELECT brand,audience,voice,rules,cta,language,coupang_disclosure AS coupangDisclosure FROM brands WHERE workspace_id=?',
+      )
+      .get(workspaceId) || {
+      brand: '',
+      audience: '',
+      voice: '',
+      rules: '',
+      cta: '',
+      language: '한국어',
+      coupangDisclosure: 'standard',
+    }
+  );
+}
 export function voiceSettings(db, ws) {
   const row = db.prepare('SELECT * FROM voice_settings WHERE workspace_id=?').get(ws);
   return row
@@ -57,9 +74,8 @@ export function voiceSettings(db, ws) {
       }
     : { locales: [], terms: [], ...emptyRules(), version: 0 };
 }
-export function writingPreferences(ctx, language) {
-  const settings = voiceSettings(ctx.db, ctx.workspaceId),
-    id = ctx.body?.personaId;
+export function writingPreferences(ctx, language, settings = voiceSettings(ctx.db, ctx.workspaceId)) {
+  const id = ctx.body?.personaId;
   const persona = id ? getPersona(ctx.db, ctx.workspaceId, stringField(id, '페르소나', 128)) : null;
   if (id && !persona) fail(404, '선택한 페르소나를 찾을 수 없습니다.');
   const locale = settings.locales.find((item) => normalize(item.language) === normalize(language || ''));
@@ -79,6 +95,26 @@ export function writingPreferences(ctx, language) {
     ...((homepage || intro) && { companyFacts: { homepage, intro } }),
   };
 }
+
+export async function generatePostDraft(ctx, language, buildPrompt) {
+  // Read the brand, selected persona and rules together before waiting for the provider.
+  const rules = transaction(ctx.db, () => {
+    const settings = voiceSettings(ctx.db, ctx.workspaceId);
+    return {
+      brand: { ...brandFor(ctx.db, ctx.workspaceId), language },
+      preferences: writingPreferences(ctx, language, settings),
+      nouns: settings.nouns,
+      phrases: settings.phrases,
+    };
+  });
+  const generated = await ctx.generate(buildPrompt(rules.preferences), rules);
+  const content = placeInText(generated, rules.phrases, language);
+  return {
+    content,
+    ...checkExpressions(rules.preferences.forbiddenExpressions, [{ label: '원고', text: content }]),
+  };
+}
+
 function brandRules(body, old) {
   const list = (value, label, max) => {
     if (!Array.isArray(value) || value.length > max) fail(400, label + ' 개수를 확인하세요. 최대 ' + max + '개입니다.');
@@ -288,17 +324,14 @@ async function remix(ctx) {
   const language = stringField(body.language || '한국어', '언어', 80),
     topic = optional(body.topic, '새 주제', 2000),
     channel = optional(body.channel || '일반', '채널', 80);
-  const prefs = writingPreferences(ctx, language);
-  const remixed = await ctx.generate(
-    '선택한 내 게시물에서 효과적인 첫 문장과 전개를 찾아, 이 패턴을 결합한 새로운 게시물 원고 하나를 작성하세요. ' +
+  return generatePostDraft(
+    ctx,
+    language,
+    (preferences) =>
+      '선택한 내 게시물에서 효과적인 첫 문장과 전개를 찾아, 이 패턴을 결합한 새로운 게시물 원고 하나를 작성하세요. ' +
       '새 주제가 있으면 그 주제로 쓰고 채널, 언어, 페르소나·표기 설정을 적용하세요. 수치·경험을 지어내지 말고 완성된 본문만 반환하세요.\n' +
-      JSON.stringify({ topic, outputLanguage: language, channel, preferences: prefs, sources: chosen }),
+      JSON.stringify({ topic, outputLanguage: language, channel, preferences, sources: chosen }),
   );
-  const content = placeInText(remixed, voiceSettings(ctx.db, ctx.workspaceId).phrases, language);
-  return {
-    content,
-    ...checkExpressions(prefs.forbiddenExpressions, [{ label: '원고', text: content }]),
-  };
 }
 
 export async function handlePersonas(ctx) {

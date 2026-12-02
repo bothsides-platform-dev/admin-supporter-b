@@ -14,9 +14,16 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { fail, stringField, transaction } from './common.js';
-import { writingPreferences, checkExpressions, voiceSettings } from './personas.js';
+import {
+  brandFor,
+  checkExpressions,
+  generatePostDraft,
+  voiceSettings,
+  writingPreferences,
+} from './personas.js';
 import { correctContent, nameFixes } from '../public/brand-rules.js';
-import { placeInText } from '../public/required-phrases.js';
+
+export { brandFor };
 
 export function initLibrary(db) {
   db.exec(`
@@ -58,31 +65,15 @@ export function initLibrary(db) {
   );
 }
 
-export function brandFor(db, workspaceId) {
-  return (
-    db
-      .prepare(
-        'SELECT brand,audience,voice,rules,cta,language,coupang_disclosure AS coupangDisclosure FROM brands WHERE workspace_id=?',
-      )
-      .get(workspaceId) || {
-      brand: '',
-      audience: '',
-      voice: '',
-      rules: '',
-      cta: '',
-      language: '한국어',
-      coupangDisclosure: 'standard',
-    }
-  );
-}
-
-export async function generate(ctx, prompt) {
+export async function generate(ctx, prompt, draftRules) {
   const { env } = ctx;
   if (!env.AI_API_KEY || !env.AI_MODEL)
     fail(503, 'AI_API_KEY와 AI_MODEL을 설정하면 AI 생성을 사용할 수 있습니다.');
-  const { coupangDisclosure: _disclosure, ...brand } = brandFor(ctx.db, ctx.workspaceId);
-  const language = typeof ctx.body?.language === 'string' ? ctx.body.language : brand.language;
-  const writing = writingPreferences(ctx, language);
+  const { coupangDisclosure: _disclosure, ...brand } =
+    draftRules?.brand ?? brandFor(ctx.db, ctx.workspaceId);
+  const language =
+    draftRules?.brand.language ?? (typeof ctx.body?.language === 'string' ? ctx.body.language : brand.language);
+  const writing = draftRules?.preferences ?? writingPreferences(ctx, language);
   const rules = [
     writing.properNouns &&
       'Write each proper noun exactly as its `official` spelling and never use its `wrongSpellings`.',
@@ -116,7 +107,8 @@ export async function generate(ctx, prompt) {
   const content = (await response.json()).choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) fail(502, 'AI 서비스가 빈 결과를 반환했습니다.');
   // Posteady replaces listed wrong spellings in AI results with the official spelling.
-  return correctContent(content, nameFixes(voiceSettings(ctx.db, ctx.workspaceId).nouns, language));
+  const nouns = draftRules?.nouns ?? voiceSettings(ctx.db, ctx.workspaceId).nouns;
+  return correctContent(content, nameFixes(nouns, language));
 }
 
 const safeMedia = new Map([
@@ -333,18 +325,15 @@ export async function libraryRoute(ctx) {
     const source = stringField(body.source, '원고 또는 소재', 50000);
     const language = stringField(body.language || '한국어', '언어', 80);
     const channel = stringField(body.channel || '일반', '채널', 80);
-    const generated = await ctx.generate(
-      `${channel} 채널에 맞게 ${tasks[body.action]}하세요. 언어는 ${language}입니다. 완성된 결과만 출력하세요.\n\n${source}`,
-    );
-    // New drafts get the brand's required phrases; edits of existing text are left as written.
-    const content =
-      body.action === 'draft'
-        ? placeInText(generated, voiceSettings(db, workspaceId).phrases, language)
-        : generated;
-    send(200, {
-      content,
-      ...checkExpressions(voiceSettings(db, workspaceId).terms, [{ label: '원고', text: content }]),
-    });
+    const prompt = `${channel} 채널에 맞게 ${tasks[body.action]}하세요. 언어는 ${language}입니다. 완성된 결과만 출력하세요.\n\n${source}`;
+    if (body.action === 'draft') send(200, await generatePostDraft(ctx, language, () => prompt));
+    else {
+      const content = await ctx.generate(prompt);
+      send(200, {
+        content,
+        ...checkExpressions(voiceSettings(db, workspaceId).terms, [{ label: '원고', text: content }]),
+      });
+    }
   } else if (pathname === '/api/media' && method === 'GET') {
     send(
       200,
