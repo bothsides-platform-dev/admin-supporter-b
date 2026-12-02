@@ -1,5 +1,5 @@
 /** Only return to lists that link to this kind of detail page. */
-export function safeListReturnTo(value: unknown, base: '/buyers' | '/sellers' | '/users' | '/rfps'): string {
+export function safeListReturnTo(value: unknown, base: '/buyers' | '/sellers' | '/users' | '/rfps' | '/docs-chat'): string {
   if (typeof value !== 'string') return base;
   const allowed: string[] = [base, '/search'];
   if (base === '/sellers' || base === '/rfps') allowed.push('/pg-status');
