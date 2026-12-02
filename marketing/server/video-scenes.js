@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fail, stringField, transaction } from './common.js';
 import { blockedMedia, checkNewMedia } from './media-sources.js';
+import { sceneLimit, sceneLineLimit, sceneTextLimit, sceneTextLines } from '../public/required-phrases.js';
 
 const execute = promisify(execFile);
 const voices = ['alloy', 'echo', 'nova', 'onyx', 'shimmer'];
@@ -36,6 +37,8 @@ export function initSceneProjects(db) {
     id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id),request_id TEXT NOT NULL,
     title TEXT NOT NULL,voice TEXT NOT NULL,scenes TEXT NOT NULL,version INTEGER NOT NULL,updated TEXT NOT NULL,
     UNIQUE(workspace_id,request_id));
+  CREATE TABLE IF NOT EXISTS video_project_phrase_requirements(
+    project_id TEXT PRIMARY KEY REFERENCES video_projects(id) ON DELETE CASCADE,requirements TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS video_scene_jobs(
     id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id),project_id TEXT NOT NULL REFERENCES video_projects(id),
     request_id TEXT NOT NULL,version INTEGER NOT NULL,title TEXT NOT NULL,voice TEXT NOT NULL,scenes TEXT NOT NULL,
@@ -62,13 +65,13 @@ function validTime(value, min, max) {
 function normalize({ db, workspaceId, body }) {
   const title = stringField(body.title, '영상 제목', 120);
   if (!['none', ...voices].includes(body.voice)) fail(400, '목록에서 내레이션 음성을 선택하세요.');
-  if (!Array.isArray(body.scenes) || !body.scenes.length || body.scenes.length > 16)
+  if (!Array.isArray(body.scenes) || !body.scenes.length || body.scenes.length > sceneLimit)
     fail(400, '장면을 1~16개 구성하세요.');
   const scenes = body.scenes.map((s) => {
     if (!s || typeof s !== 'object') fail(400, '장면 정보를 확인하세요.');
     const imageId = stringField(s.imageId ?? '', '장면 이미지', 100, false);
     if (imageId) imageFor(db, workspaceId, imageId);
-    const text = stringField(s.text ?? '', '화면 문구', 200, false),
+    const text = stringField(s.text ?? '', '화면 문구', sceneTextLimit, false),
       script = stringField(s.script ?? '', '내레이션 대본', 600, false);
     const { duration = null, speechAt = 0, textAt = 0, textEnd = null, background = '#182d27' } = s;
     if (
@@ -100,14 +103,39 @@ function normalize({ db, workspaceId, body }) {
     fail(400, '전체 영상은 180초, 내레이션 대본은 총 4,000자까지 사용할 수 있습니다.');
   return { title, voice: body.voice, scenes: JSON.stringify(scenes) };
 }
+function phraseRequirements(body, saved = {}) {
+  const { phraseLanguage = saved.phraseLanguage ?? '', requestedPhrases = saved.requestedPhrases ?? [] } = body;
+  const language = stringField(phraseLanguage, '기획 언어', 80, false);
+  if (!Array.isArray(requestedPhrases) || requestedPhrases.length > 4)
+    fail(400, '대본에 지정한 필수 문구와 마무리 CTA를 확인하세요.');
+  const phrases = requestedPhrases.map((p) => {
+    if (p?.source !== 'plan' || !['cover', 'closing', 'any'].includes(p.at))
+      fail(400, '대본에 지정한 문구와 위치를 확인하세요.');
+    // A 70-character CTA can expand to 100 characters per original character after name correction.
+    return { text: stringField(p.text, '대본 지정 문구', 7000), at: p.at, source: 'plan' };
+  });
+  return {
+    ...(language && { phraseLanguage: language }),
+    ...(phrases.length && { requestedPhrases: phrases }),
+  };
+}
+function savePhraseRequirements(db, id, requirements) {
+  db.prepare(
+    `INSERT INTO video_project_phrase_requirements(project_id,requirements) VALUES(?,?)
+     ON CONFLICT(project_id) DO UPDATE SET requirements=excluded.requirements`,
+  ).run(id, JSON.stringify(requirements));
+}
 function getProject(ctx, id) {
   const p = ctx.db
     .prepare(
-      'SELECT id,title,voice,scenes,version,updated FROM video_projects WHERE workspace_id=? AND id=?',
+      `SELECT p.id,p.title,p.voice,p.scenes,p.version,p.updated,r.requirements
+       FROM video_projects p LEFT JOIN video_project_phrase_requirements r ON r.project_id=p.id
+       WHERE p.workspace_id=? AND p.id=?`,
     )
     .get(ctx.workspaceId, id);
   if (!p) fail(404, '영상 편집본을 찾을 수 없습니다.');
-  return { ...p, scenes: JSON.parse(p.scenes) };
+  const { requirements, ...project } = p;
+  return { ...project, scenes: JSON.parse(project.scenes), ...JSON.parse(requirements ?? '{}') };
 }
 function queueRoom(ctx) {
   if (
@@ -167,8 +195,11 @@ export function sceneRoute(ctx) {
       if (old) return getProject(ctx, old.id);
       const p = normalize(ctx),
         id = randomUUID();
+      const requirements = phraseRequirements(body);
       checkNewMedia(db, workspaceId, JSON.parse(p.scenes).map((s) => s.imageId));
-      db.prepare('INSERT INTO video_projects VALUES(?,?,?,?,?,?,1,?)').run(
+      db.prepare(
+        'INSERT INTO video_projects(id,workspace_id,request_id,title,voice,scenes,version,updated) VALUES(?,?,?,?,?,?,1,?)',
+      ).run(
         id,
         workspaceId,
         requestId,
@@ -177,6 +208,7 @@ export function sceneRoute(ctx) {
         p.scenes,
         new Date().toISOString(),
       );
+      if (requirements.phraseLanguage || requirements.requestedPhrases) savePhraseRequirements(db, id, requirements);
       return getProject(ctx, id);
     });
     send(201, row);
@@ -199,33 +231,29 @@ export function sceneRoute(ctx) {
     }
     if (!match[2] && method === 'PUT') {
       const v = normalize(ctx);
+      const requirements = phraseRequirements(body, p);
       checkNewMedia(
         db,
         workspaceId,
         JSON.parse(v.scenes).map((s) => s.imageId),
         p.scenes.map((s) => s.imageId),
       );
-      if (p.title === v.title && p.voice === v.voice && JSON.stringify(p.scenes) === v.scenes) {
+      const sameRequirements =
+        p.phraseLanguage === requirements.phraseLanguage &&
+        JSON.stringify(p.requestedPhrases) === JSON.stringify(requirements.requestedPhrases);
+      if (p.title === v.title && p.voice === v.voice && JSON.stringify(p.scenes) === v.scenes && sameRequirements) {
         send(200, p);
         return true;
       }
-      if (
-        !db
-          .prepare(
-            'UPDATE video_projects SET title=?,voice=?,scenes=?,version=version+1,updated=? WHERE id=? AND workspace_id=? AND version=?',
-          )
-          .run(
-            v.title,
-            v.voice,
-            v.scenes,
-            new Date().toISOString(),
-            p.id,
-            workspaceId,
-            body.version ?? -1,
-          ).changes
-      )
-        fail(409, '다른 곳에서 편집본을 수정했습니다. 다시 열어 주세요.');
-      send(200, getProject(ctx, p.id));
+      const updated = transaction(db, () => {
+        const result = db.prepare(
+          'UPDATE video_projects SET title=?,voice=?,scenes=?,version=version+1,updated=? WHERE id=? AND workspace_id=? AND version=?',
+        ).run(v.title, v.voice, v.scenes, new Date().toISOString(), p.id, workspaceId, body.version ?? -1);
+        if (!result.changes) fail(409, '다른 곳에서 편집본을 수정했습니다. 다시 열어 주세요.');
+        if (!sameRequirements) savePhraseRequirements(db, p.id, requirements);
+        return getProject(ctx, p.id);
+      });
+      send(200, updated);
       return true;
     }
     if (match[2] && method === 'POST') {
@@ -307,23 +335,8 @@ export function sceneRoute(ctx) {
 }
 
 function svgText(text) {
-  const lines = [];
-  for (const paragraph of text.split('\n')) {
-    let line = '',
-      width = 0;
-    for (const char of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(paragraph)) {
-      const widthEm = /^[\x20-\x7e]+$/.test(char.segment) ? 0.57 : 1;
-      if (width + widthEm > 17) {
-        lines.push(line);
-        line = '';
-        width = 0;
-      }
-      line += char.segment;
-      width += widthEm;
-    }
-    lines.push(line);
-  }
-  if (lines.length > 12) fail(400, '화면 문구는 장면당 12줄까지 표시할 수 있습니다.');
+  const lines = sceneTextLines(text);
+  if (lines.length > sceneLineLimit) fail(400, '화면 문구는 장면당 12줄까지 표시할 수 있습니다.');
   const y = 1740 - lines.length * 72;
   const escape = (s) =>
     s

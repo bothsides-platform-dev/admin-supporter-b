@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { handleCarousels, initCarousels, textToSlides } from '../server/carousels.js';
+import { digest } from '../server/common.js';
 import { packPdf, packZip } from '../public/carousels.js';
+import { deckProblems } from '../public/required-phrases.js';
 import { initLibrary } from '../server/library.js';
 import { initPersonas } from '../server/personas.js';
 
-function app(t) {
-  const db = new DatabaseSync(':memory:');
+function app(t, db = new DatabaseSync(':memory:')) {
   db.exec(
     "CREATE TABLE workspaces(id TEXT PRIMARY KEY); INSERT INTO workspaces VALUES ('alpha'),('beta');",
   );
@@ -32,6 +33,58 @@ function app(t) {
   };
 }
 const one = { title: '기획안', slides: [{ heading: '우리의 기록', body: '본문' }] };
+
+test('a generated deck keeps its phrase language through saves, retries and reopening', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  const call = app(t, db);
+  db.prepare('INSERT INTO brands(workspace_id,language) VALUES(?,?)').run('alpha', 'English');
+  const draft = (await call('POST', '/generate', { mode: 'text', source: '새 소식' })).data;
+  assert.equal(draft.phraseLanguage, 'English');
+  const body = { ...draft, requestId: 'language-draft', unplacedPhrases: [{ at: 'cover', text: '이전 경고' }] };
+  const saved = await call('POST', '', body);
+  assert.equal(saved.status, 201);
+  assert.equal(saved.data.phraseLanguage, 'English');
+  assert.equal(Object.hasOwn(saved.data, 'unplacedPhrases'), false);
+  assert.equal((await call('POST', '', body)).data.id, saved.data.id);
+  assert.equal((await call('POST', '', { ...body, phraseLanguage: '일본어' })).status, 409);
+
+  db.prepare('UPDATE brands SET language=? WHERE workspace_id=?').run('한국어', 'alpha');
+  const path = '/' + saved.data.id;
+  const reopened = (await call('GET', path)).data;
+  assert.equal(reopened.phraseLanguage, 'English');
+  const rules = [{ at: 'cover', text: '기본 안내', languages: [{ language: 'English', text: 'Full English notice' }] }];
+  assert.deepEqual(deckProblems(reopened, rules, reopened.phraseLanguage).map(p => p.text), ['Full English notice']);
+  const updated = await call('PUT', path, { ...one, revision: reopened.revision });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.revision, 2);
+  assert.equal((await call('GET', path)).data.phraseLanguage, 'English');
+});
+
+test('pre-language carousel rows and create request fingerprints still work after startup', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE carousels (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, title TEXT NOT NULL, design TEXT NOT NULL,
+    slides TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL
+  )`);
+  db.prepare('INSERT INTO carousels VALUES(?,?,?,?,?,?,?)').run(
+    'old-deck', 'alpha', one.title, '{}', JSON.stringify(one.slides), 4, '2026-11-01',
+  );
+  const call = app(t, db);
+  const old = (await call('GET', '/old-deck')).data;
+  assert.equal(Object.hasOwn(old, 'phraseLanguage'), false);
+  const edited = await call('PUT', '/old-deck', { ...old, title: '기획안 수정' });
+  assert.equal(edited.data.revision, 5);
+  assert.equal(Object.hasOwn(edited.data, 'phraseLanguage'), false);
+
+  const { title, design, slides } = (await call('POST', '', one)).data;
+  db.prepare('INSERT INTO carousel_creates VALUES(?,?,?,?)').run(
+    'alpha', 'old-key', digest(JSON.stringify({ title, design, slides })), 'old-deck',
+  );
+  const replay = await call('POST', '', { ...one, requestId: 'old-key' });
+  assert.equal(replay.status, 201);
+  assert.equal(replay.data.id, 'old-deck');
+  assert.equal(replay.data.revision, 5);
+});
 
 test('editing, reopening and deleting follow workspace and revision boundaries', async (t) => {
   const call = app(t);

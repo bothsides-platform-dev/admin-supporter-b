@@ -232,7 +232,7 @@ export function createApp(options = {}) {
     if(ctx.pathname.startsWith('/api/creative-editions/'))enforceBillingAccess({...ctx,pathname:ctx.pathname.startsWith('/api/creative-editions/carousel/')?'/api/carousels':'/api/videos'});
     enforceBillingAccess(ctx);
     countExternalRequest(ctx);
-    ctx.generate = (prompt) => generate(ctx, prompt);
+    ctx.generate = (prompt, draftRules) => generate(ctx, prompt, draftRules);
     ctx.validateSchedule = (input) => validateSchedule(db, input, publicBase(base), env);
     return meterBillingRoute(ctx, async (meteredCtx) => {
       for (const route of routes) if (await route(meteredCtx)) return;

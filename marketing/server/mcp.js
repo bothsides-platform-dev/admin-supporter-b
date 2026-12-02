@@ -79,7 +79,10 @@ export function marketingMcp(api) {
     async (args) => {
       const deck = await api('/api/carousels/generate', 'POST', args);
       const saved = await api('/api/carousels', 'POST', deck);
-      return { id: saved.id, title: saved.title, slideCount: saved.slides.length };
+      return {
+        id: saved.id, title: saved.title, slideCount: saved.slides.length,
+        ...(deck.unplacedPhrases?.length && { unplacedPhrases: deck.unplacedPhrases }),
+      };
     },
   );
   tool(

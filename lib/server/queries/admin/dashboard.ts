@@ -1,8 +1,8 @@
 import { waitingDays } from '@/lib/utils';
-import { count, eq, and, inArray, lte, gt } from 'drizzle-orm';
-import { REVIEW_OPEN_STATUSES } from '@/lib/review-queue';
+import { count, eq, and, lte, gt } from 'drizzle-orm';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
-import { workspaces, rfps, verificationApplications, workspaceNameChangeRequests, workspaceMembers } from '@/lib/db/schema';
+import { getReviewQueueCounts } from '@/lib/server/navigation-counts';
+import { workspaces, rfps, verificationApplications } from '@/lib/db/schema';
 
 type DB = ReturnType<typeof actionDb>;
 
@@ -26,7 +26,7 @@ export interface HotlistItem {
 }
 
 export async function getDashboardStats(db: DB = actionDb()): Promise<DashboardStats> {
-  const [pendingRows, activeRfpRows, nameRows, memberRows, openRows] = await Promise.all([
+  const [pendingRows, activeRfpRows, queues] = await Promise.all([
     // 목록 링크와 같은 상태를 집계한다.
     db
       .select({ count: count() })
@@ -38,20 +38,15 @@ export async function getDashboardStats(db: DB = actionDb()): Promise<DashboardS
       .select({ count: count() })
       .from(rfps)
       .where(eq(rfps.status, 'sent')),
-    db.select({ count: count() }).from(workspaceNameChangeRequests).where(eq(workspaceNameChangeRequests.status, 'pending')),
-    db.select({ count: count() }).from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-      .where(and(eq(workspaces.type, 'pg'), eq(workspaceMembers.approvalStatus, 'pending_approval'))),
-    db.select({ count: count() }).from(verificationApplications)
-      .where(inArray(verificationApplications.status, [...REVIEW_OPEN_STATUSES])),
+    getReviewQueueCounts(db),
   ]);
 
   return {
-    openReviewCount: Number(openRows[0].count),
+    openReviewCount: queues.review,
     pendingReviewCount: Number(pendingRows[0].count),
     activeRfpCount: Number(activeRfpRows[0].count),
-    pendingNameChangeCount: Number(nameRows[0].count),
-    pendingMemberCount: Number(memberRows[0].count),
+    pendingNameChangeCount: queues.nameChange,
+    pendingMemberCount: queues.pgMembers,
   };
 }
 

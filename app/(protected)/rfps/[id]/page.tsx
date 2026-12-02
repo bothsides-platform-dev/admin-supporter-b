@@ -1,4 +1,3 @@
-import { bidConditions, formatCondition } from '@/lib/quote/terms';
 import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
@@ -122,6 +121,7 @@ export default async function RfpDetailPage({
     customPaymentMethods,
     pgResponses,
     bids,
+    feeRows,
     contract,
     attachments,
     proposalAttachments,
@@ -425,9 +425,9 @@ export default async function RfpDetailPage({
                       {formatKRW(bid.settleLimit)}
                     </td>
                     <td className="px-4 py-3 md-numeric text-label-small whitespace-nowrap">
-                      {formatCondition(bidConditions(bid).guaranteeInsurance)}
+                      {bid.guaranteeInsuranceText}
                       <div className="mt-1 text-on-surface-variant">
-                        가입비 · {formatCondition(bidConditions(bid).signupFee)} (최초 1회)
+                        가입비 · {bid.signupFeeText} (최초 1회)
                       </div>
                     </td>
                     <td className="px-4 py-3 text-label-small text-on-surface-variant whitespace-nowrap">
@@ -472,11 +472,7 @@ export default async function RfpDetailPage({
       {bids.length > 0 && (
         <section id="fee-matrix" className="scroll-mt-4">
           <h2 className="text-title-small font-semibold mb-3">수수료 비교표</h2>
-          <BidFeeMatrix
-            bids={bids}
-            requiredPaymentMethods={rfp.requiredPaymentMethods}
-            customPaymentMethods={customPaymentMethods}
-          />
+          <BidFeeMatrix bids={bids} feeRows={feeRows} />
         </section>
       )}
 

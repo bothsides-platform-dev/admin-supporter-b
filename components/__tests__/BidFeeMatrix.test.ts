@@ -1,6 +1,8 @@
 import { isValidElement, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { BidFeeMatrix, type FeeMatrixBid } from '../BidFeeMatrix';
+import { readRfpBidQuotes, type StoredQuoteConditions } from '@/lib/quote/read-rfp-bids';
+import type { CustomPaymentMethod } from '@/lib/types/bid';
 
 // AdminShell.test.ts 와 동일한 방식 — 컴포넌트를 함수로 직접 호출해 반환된
 // React 엘리먼트 트리에서 문자열만 뽑아 이어붙인다. 훅을 쓰지 않는 순수
@@ -20,12 +22,24 @@ function textOf(node: ReactNode): string {
   return '';
 }
 
-function baseBid(overrides: Partial<FeeMatrixBid>): FeeMatrixBid {
+type StoredMatrixBid = FeeMatrixBid & StoredQuoteConditions;
+function renderMatrix({ bids, requiredPaymentMethods, customPaymentMethods }: {
+  bids: StoredMatrixBid[];
+  requiredPaymentMethods: string[];
+  customPaymentMethods: CustomPaymentMethod[];
+}) {
+  return BidFeeMatrix(readRfpBidQuotes(bids, requiredPaymentMethods, customPaymentMethods));
+}
+
+function baseBid(overrides: Partial<StoredMatrixBid>): StoredMatrixBid {
   return {
     id: 'bid-1',
     pgWsName: 'PG사',
     round: 1,
     status: 'submitted',
+    quoteTerms: { _v: 1 },
+    signupFee: null,
+    guaranteeInsurance: null,
     paymentFees: {},
     customFees: {},
     ...overrides,
@@ -47,7 +61,7 @@ describe('BidFeeMatrix', () => {
       },
     });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: [],
         customPaymentMethods: [],
@@ -62,7 +76,7 @@ describe('BidFeeMatrix', () => {
 
   it('견적이 없으면 아무것도 렌더하지 않는다', () => {
     expect(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [],
         requiredPaymentMethods: [],
         customPaymentMethods: [],
@@ -78,7 +92,7 @@ describe('BidFeeMatrix', () => {
       },
     });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['card', 'virtual_account'],
         customPaymentMethods: [],
@@ -94,7 +108,7 @@ describe('BidFeeMatrix', () => {
   it('제출하지 않은 결제수단은 —로 표시한다 (fail-safe, 빈칸 아님)', () => {
     const bid = baseBid({ paymentFees: { card: 0.01 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['card', 'bank_transfer'],
         customPaymentMethods: [],
@@ -106,7 +120,7 @@ describe('BidFeeMatrix', () => {
   it('구간이 모두 비어있는 요율 맵도 —로 표시한다 (미제출과 동일하게 fail-safe)', () => {
     const bid = baseBid({ paymentFees: { card: {} } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['card'],
         customPaymentMethods: [],
@@ -118,7 +132,7 @@ describe('BidFeeMatrix', () => {
   it('같은 PG의 1차·2차 견적을 각각 별도 열로 렌더한다', () => {
     const round1 = baseBid({ id: 'bid-1', round: 1 });
     const round2 = baseBid({ id: 'bid-2', round: 2 });
-    const rendered = BidFeeMatrix({
+    const rendered = renderMatrix({
       bids: [round1, round2],
       requiredPaymentMethods: [],
       customPaymentMethods: [],
@@ -131,7 +145,7 @@ describe('BidFeeMatrix', () => {
   it('요청 결제수단이 비어있어도(제한 없음) 견적이 제출한 수단은 행으로 나온다', () => {
     const bid = baseBid({ paymentFees: { card: 0.01 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: [],
         customPaymentMethods: [],
@@ -144,7 +158,7 @@ describe('BidFeeMatrix', () => {
   it('requiredPaymentMethods 에 중복이 있어도 행을 한 번만 렌더한다 (key 충돌 방지)', () => {
     const bid = baseBid({ paymentFees: { card: 0.01 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['card', 'card'],
         customPaymentMethods: [],
@@ -156,7 +170,7 @@ describe('BidFeeMatrix', () => {
   it('어휘에 없는 결제수단 키가 와도 원문 키로 렌더한다 (fail-open)', () => {
     const bid = baseBid({ paymentFees: { unknown_method: 0.03 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['unknown_method'],
         customPaymentMethods: [],
@@ -168,7 +182,7 @@ describe('BidFeeMatrix', () => {
   it('커스텀 결제수단은 RFP가 정의한 라벨로 렌더한다', () => {
     const bid = baseBid({ customFees: { 'custom-1': 0.02 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: [],
         customPaymentMethods: [{ id: 'custom-1', label: '네이버 스마트스토어' }],
@@ -181,7 +195,7 @@ describe('BidFeeMatrix', () => {
   it('customPaymentMethods에 라벨이 없으면 id를 그대로 보여준다 (fail-open)', () => {
     const bid = baseBid({ customFees: { 'unknown-id': 0.03 } });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: [],
         customPaymentMethods: [],
@@ -193,7 +207,7 @@ describe('BidFeeMatrix', () => {
   it('RFP가 요청한 커스텀 수단을 아무도 제출하지 않아도 행 자체는 노출한다 (누락과 미노출을 구분)', () => {
     const bid = baseBid({ customFees: {} });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: [],
         customPaymentMethods: [{ id: 'custom-1', label: '제로 제출 수단' }],
@@ -206,13 +220,13 @@ describe('BidFeeMatrix', () => {
   it('null/false/문자열 등 잘못된 fee 값은 0%가 아니라 —로 표시한다 (가짜 수수료 방지)', () => {
     const bid = baseBid({
       paymentFees: {
-        card: null as unknown as number,
-        gift_card: false as unknown as number,
+        card: null,
+        gift_card: false,
       },
-      customFees: { 'custom-1': null as unknown as number },
+      customFees: { 'custom-1': null },
     });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [bid],
         requiredPaymentMethods: ['card', 'gift_card'],
         customPaymentMethods: [{ id: 'custom-1', label: '기타수단' }],
@@ -230,7 +244,7 @@ describe('BidFeeMatrix', () => {
     });
     const notSubmitted = baseBid({ id: 'bid-2', customFees: {} });
     const text = textOf(
-      BidFeeMatrix({
+      renderMatrix({
         bids: [submitted, notSubmitted],
         requiredPaymentMethods: [],
         customPaymentMethods: [{ id: 'custom-1', label: '기타수단' }],
@@ -242,7 +256,7 @@ describe('BidFeeMatrix', () => {
 });
 
 it('v2 conditions remain visible without numeric projections', () => {
-  const text = textOf(BidFeeMatrix({
+  const text = textOf(renderMatrix({
     bids: [baseBid({quoteTerms: {_v: 2, signupFee: {state: 'unset'}, guaranteeInsurance: {state: 'unset'}, fees: {
       'card:sole': {state: 'confirmed', value: 0},
       'card:general': {state: 'negotiable'},

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.js';
 import { balance, day, monthlyCredits } from '../server/billing-store.js';
-import { sceneProblems } from '../public/required-phrases.js';
+import { draftPhraseRules, placeInScenes, sceneProblems, sceneTextLines } from '../public/required-phrases.js';
 
 async function setup(t, { env = {}, managed = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'video-plans-'));
@@ -92,15 +92,14 @@ test('a planned script saves and quotes as returned, with exact CTA and phrases 
   s.setReply(() =>
     JSON.stringify({
       title: 'Opening week',
-      scenes: Array.from({ length: 16 }, (_, i) => ({ text: String(i).padEnd(200, 'x'), script: 'Line ' + i })),
+      scenes: Array.from({ length: 14 }, (_, i) => ({ text: String(i).padEnd(200, 'x'), script: 'Line ' + i })),
     }),
   );
   const before = s.credits();
   const res = await s.call('/api/videos/scenes/plan', plan());
   assert.equal(res.status, 200, JSON.stringify(res.data));
   const { scenes } = res.data;
-  // One scene is reserved at each end, so 14 model scenes are kept and the lines for each end
-  // share one added scene.
+  // The model used the requested 14 scenes. There is room to add one at each end.
   assert.equal(scenes.length, 16);
   assert.equal(scenes[0].text, 'Opening week');
   assert.equal(scenes.at(-1).text, 'Seoul store\nBook from the profile link');
@@ -212,6 +211,10 @@ test('unreadable output, missing voice service and invalid options do not use cr
   assert.equal(bad.status, 502);
   s.setReply(() => JSON.stringify({ title: 'x', scenes: [{ text: 'a'.repeat(201), script: '' }] }));
   assert.equal((await s.call('/api/videos/scenes/plan', plan({ narration: false }))).status, 502);
+  s.setReply(() => JSON.stringify({ title: 'x', scenes: [{ text: Array(13).fill('줄').join('\n'), script: '' }] }));
+  assert.equal((await s.call('/api/videos/scenes/plan', plan({ narration: false }))).status, 502);
+  s.setReply(() => JSON.stringify({ title: 'x', scenes: Array.from({ length: 17 }, () => ({ text: '원고' })) }));
+  assert.equal((await s.call('/api/videos/scenes/plan', plan({ narration: false }))).status, 502);
   assert.equal((await s.call('/api/videos/scenes/plan', plan({ cta: { enabled: true, text: '가'.repeat(33) }, language: '한국어' }))).status, 400);
   assert.equal((await s.call('/api/videos/scenes/plan', plan({ topicMode: 'pick' }))).status, 400);
   assert.equal(s.credits(), before);
@@ -298,6 +301,79 @@ test('brand required phrases are placed with their exact text and pass the edito
   // Removing a phrase in the editor is reported for that scene.
   assert.deepEqual(
     sceneProblems([{ text: 'Open at ten' }, res.data.scenes[1]], phrases),
-    [{ text: '(주)온에어', place: '표지', index: 0 }],
+    [{ at: 'cover', text: '(주)온에어', place: '표지', index: 0 }],
   );
+  // The originally successful CTA stays exact even though the matching brand rule
+  // also accepts its default-language wording.
+  const sameBrand = { at: 'closing', text: '예약하기', languages: [{ language: '영어', text: 'Book from the profile link' }] };
+  const active = draftPhraseRules([sameBrand, phrases[1]], res.data.requestedPhrases);
+  const edited = [{ text: '첫 장면' }, { text: '예약하기' }];
+  assert.deepEqual(sceneProblems(edited, active, res.data.phraseLanguage).map((p) => p.text), [
+    'OnAir Studio', 'Book from the profile link',
+  ]);
+});
+
+test('a full model timeline stays intact and the plan reports every missing phrase at its original position', async (t) => {
+  const s = await setup(t);
+  const brands = ['가', '나', '다'].map((c) => ({ at: 'cover', text: c.repeat(80), languages: [] }));
+  brands.push({ at: 'closing', text: '브랜드 고지', languages: [] });
+  assert.equal((await s.call('/api/personas/settings', { version: 0, terms: [], locales: [], phrases: brands }, 'PUT')).status, 200);
+  const original = Array.from({ length: 16 }, (_, i) => ({ text: String(i).padEnd(200, 'x'), script: '나레이션 ' + i }));
+  s.setReply(() => JSON.stringify({ title: '전체 기획', scenes: original }));
+  const options = plan({ required: [{ at: 'last', text: '작업별 안내' }], cta: { enabled: true, text: '직접 예약' } });
+  const { status, data } = await s.call('/api/videos/scenes/plan', options);
+  assert.equal(status, 200);
+  assert.deepEqual(data.scenes.map(({ text, script }) => ({ text, script })), original);
+  assert.deepEqual(data.unplacedPhrases.map(({ at, text, index }) => [at, text, index]), [
+    ['closing', '작업별 안내', 15], ['closing', '직접 예약', 15],
+    ...brands.map((p) => [p.at, p.text, p.at === 'cover' ? 0 : 15]),
+  ]);
+  const warnings = draftPhraseRules(brands, [...data.requestedPhrases, ...data.unplacedPhrases]);
+  const edited = data.scenes.map((s, i) => i === 15 ? { ...s, text: '작업별 안내\n직접 예약\n브랜드 고지' } : s);
+  assert.deepEqual(sceneProblems(edited, warnings, data.phraseLanguage).map((p) => p.text), brands.slice(0, 3).map((p) => p.text));
+  assert.deepEqual((await s.call('/api/videos/scenes/plan', options)).data, data);
+  assert.equal(s.prompts.length, 1);
+});
+
+test('long covers stay on the first scene and the last free scene goes to a requested CTA before a brand default', () => {
+  const covers = ['가', '나', '다'].map((c) => ({ at: 'cover', text: c.repeat(80) }));
+  const small = [{ text: '원래 첫 장면', script: '대본' }, { text: '원래 마지막 장면', script: '끝' }];
+  placeInScenes(small, covers);
+  assert.deepEqual(small.map((s) => s.script), ['대본', '끝']);
+  assert.ok(small[0].text.includes(covers[0].text) && small[0].text.includes(covers[1].text));
+  assert.ok(small.every((s) => !s.text.includes('다')));
+  assert.deepEqual(sceneProblems(small, covers).map((p) => p.text), [covers[2].text]);
+
+  const original = Array.from({ length: 15 }, (_, i) => ({ text: String(i).padEnd(200, 'x'), script: '대본 ' + i }));
+  const fourteen = original.slice(0, 14);
+  const planned = structuredClone(fourteen);
+  const combined = [
+    { at: 'closing', text: '작업 필수', source: 'plan' }, { at: 'closing', text: '예약하기', source: 'plan' },
+    ...covers, { at: 'closing', text: '브랜드 고지' },
+  ];
+  placeInScenes(planned, combined);
+  assert.equal(planned.length, 16);
+  assert.deepEqual(planned.slice(1, -1), fourteen);
+  assert.equal(planned.at(-1).text, '작업 필수\n예약하기\n브랜드 고지');
+  assert.deepEqual(sceneProblems(planned, combined).map((p) => p.text), [covers[2].text]);
+
+  const scenes = structuredClone(original);
+  const rules = [{ at: 'closing', text: '예약하기', source: 'plan' }, { at: 'cover', text: '브랜드 표지' }];
+  placeInScenes(scenes, rules);
+  assert.deepEqual(scenes.slice(0, -1), original);
+  assert.equal(scenes.at(-1).text, '예약하기');
+  assert.deepEqual(sceneProblems(scenes, rules).map((p) => p.text), ['브랜드 표지']);
+});
+
+test('a new closing scene carries an existing CTA and placement also respects the renderer line limit', () => {
+  const cta = '예약 신청';
+  const original = { text: Array(12).fill(cta).join('\n'), script: '내레이션' };
+  const scenes = [{ text: '시작', script: '' }, { ...original }];
+  const rules = [{ at: 'closing', text: cta }, { at: 'closing', text: '고지 사항' }];
+  placeInScenes(scenes, rules);
+  assert.equal(scenes.length, 3);
+  assert.deepEqual(scenes[1], original);
+  assert.equal(scenes[2].text, '예약 신청\n고지 사항');
+  assert.deepEqual(sceneProblems(scenes, rules), []);
+  assert.ok(scenes.every((s) => sceneTextLines(s.text).length <= 12));
 });

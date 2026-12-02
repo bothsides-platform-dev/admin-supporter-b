@@ -186,7 +186,7 @@ test('writer sends selected voice and target-language instructions to the config
       reply = data;
     },
   };
-  ctx.generate = (prompt) => generate(ctx, prompt);
+  ctx.generate = (prompt, rules) => generate(ctx, prompt, rules);
   await libraryRoute(ctx);
   assert.equal(outbound.model, 'test-model');
   assert.match(outbound.messages[0].content, /Use we/);

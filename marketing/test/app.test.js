@@ -59,6 +59,110 @@ async function harness(t, options = {}) {
   return { ...app, client, url };
 }
 
+for (const [path, body, language, cost] of [
+  ['/api/write', { action: 'draft', source: '소재' }, '한국어', 5],
+  ['/api/personas/remix', { posts: [{ accountId: 'a', id: 'p' }], language: 'English' }, 'English', 10],
+]) {
+  test(`${path} uses the writing rules from the start of each new draft and replays its receipt`, async (t) => {
+    const prompts = [];
+    const app = await harness(t, {
+      env: { AI_API_KEY: 'fixture', AI_MODEL: 'writer', BILLING_MODE: 'managed', BILLING_TRIAL_CREDITS: '30' },
+      request: async (_url, options) => {
+        prompts.push(JSON.parse(options.body).messages);
+        if (prompts.length === 1) {
+          await saveRules(2);
+          assert.equal((await write('first')).status, 409);
+        }
+        return Response.json({ choices: [{ message: { content: '오타 원고' } }] });
+      },
+    });
+    const client = app.client();
+    const workspace = await client.register('writer');
+    assert.equal((await client.request('/api/billing/trial', 'POST', { plan: 'creator' })).status, 200);
+    app.db.prepare(
+      "INSERT INTO social_accounts(id,workspace_id,channel,external_id,name,credentials) VALUES('a',?,'x','42','편집부','fixture')",
+    ).run(workspace);
+    app.db.prepare(
+      "INSERT INTO analytics_posts(account_id,external_id,title,published,format,metrics,sampled) VALUES('a','p','성과 글',1,'text','{}',1)",
+    ).run();
+    const { data: persona } = await client.request('/api/personas', 'POST', {
+      name: '편집자',
+      voice: '말투 1',
+    });
+
+    async function saveRules(version) {
+      const brand = await client.request('/api/brand', 'PUT', { brand: '브랜드 ' + version, language: '일본어' });
+      assert.equal(brand.status, 200);
+      const settings = await client.request('/api/personas/settings', 'PUT', {
+        version: version - 1,
+        locales: ['한국어', 'English'].map((language) => ({ language, voice: language + ' ' + version })),
+        nouns: [
+          {
+            official: '이름 ' + version,
+            wrong: ['오타'],
+            languages: [{ language: 'English', official: 'Name ' + version }],
+          },
+        ],
+        phrases: [
+          {
+            text: '고지 ' + version,
+            at: 'closing',
+            languages: [{ language: 'English', text: 'Notice ' + version }],
+          },
+        ],
+        terms: ['고지 ' + version, 'Notice ' + version],
+        company: { intro: '회사 소개 ' + version },
+      });
+      assert.equal(settings.status, 200);
+      if (version === 2) {
+        const edited = await client.request('/api/personas/' + persona.id, 'PUT', {
+          ...persona,
+          voice: '말투 2',
+        });
+        assert.equal(edited.status, 200);
+      }
+    }
+    await saveRules(1);
+    const write = (key) =>
+      client.request(path, 'POST', { ...body, personaId: persona.id }, { 'Idempotency-Key': key });
+    const first = await write('first');
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    const replay = await write('first');
+    assert.deepEqual(replay.data, first.data);
+    assert.equal(prompts.length, 1);
+    const next = await write('next');
+    assert.equal(next.status, 200, JSON.stringify(next.data));
+    assert.equal(prompts.length, 2);
+    for (const [index, result] of [first, next].entries()) {
+      const version = index + 1;
+      const noun = (language === 'English' ? 'Name ' : '이름 ') + version;
+      const phrase = (language === 'English' ? 'Notice ' : '고지 ') + version;
+      assert.equal(result.data.content, noun + ' 원고\n\n' + phrase);
+      assert.equal(result.data.total, 1);
+      const [match] = result.data.matches;
+      assert.equal(match.term, phrase);
+      assert.equal(result.data.content.slice(match.start, match.end), phrase);
+      const [system, user] = prompts[index];
+      const line = system.content.split('\n')[0];
+      const preferences = JSON.parse(line.slice(line.indexOf('{')));
+      assert.equal(preferences.brand, '브랜드 ' + version);
+      assert.equal(preferences.language, language);
+      assert.equal(preferences.localization.voice, language + ' ' + version);
+      assert.equal(preferences.persona.voice, '말투 ' + version);
+      assert.equal(preferences.properNouns[0].official, noun);
+      assert.equal(preferences.companyFacts.intro, '회사 소개 ' + version);
+      if (body.posts) {
+        const remix = JSON.parse(user.content.split('\n').at(-1));
+        assert.equal(remix.outputLanguage, language);
+        assert.deepEqual(remix.preferences.persona, preferences.persona);
+        assert.deepEqual(remix.preferences.forbiddenExpressions, preferences.forbiddenExpressions);
+      } else assert.ok(user.content.includes('언어는 ' + language + '입니다.'));
+    }
+    const { data: billing } = await client.request('/api/billing');
+    assert.equal(billing.balance.total, 30 - 2 * cost);
+  });
+}
+
 test('workspace boundaries, viewer invites, API key revocation, logout and CSRF are enforced over HTTP', async (t) => {
   const app = await harness(t),
     a = app.client(),

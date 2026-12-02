@@ -1,4 +1,4 @@
-import { QuoteTermsSchema, projectQuoteTerms, type QuoteTerms } from '@/lib/quote/terms';
+import { readRfpBidQuotes, type BidQuoteDetails, type StoredQuoteConditions } from '@/lib/quote/read-rfp-bids';
 import { and, asc, desc, eq, gte, ilike, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, dateBounds, pageNumber, type ListParams } from '@/lib/admin-list';
 import {
@@ -13,28 +13,14 @@ import {
 } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 import type { MerchantTier } from '@/lib/types/biz-profile';
-import type { PaymentFeesDisplay, CustomFeesDisplay, CustomPaymentMethod } from '@/lib/types/bid';
+import type { CustomPaymentMethod } from '@/lib/types/bid';
 import { currentTermsOf, type CurrentTermsV1 } from '@/lib/types/rfp-terms';
 
-// jsonb 컬럼은 DB 레벨에서 모양을 강제하지 않는다 — 과거 데이터 오류나 수기
-// SQL 로 잘못된 모양(배열이어야 할 자리에 객체 등)이 들어가면 .map()/Object.keys()
-// 가 그대로 던져 페이지 전체가 500 난다(코드 리뷰에서 지적됨). 표시 직전에 한 번
-// 모양을 확인해 아니면 빈 값으로 fail-safe 처리한다.
-function asArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
-}
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-// 배열 모양은 맞아도 원소가 잘못될 수 있다(null, id/label 이 string 이 아닌 항목
-// 등) — page.tsx/BidFeeMatrix 가 c.id/c.label 을 그대로 dereference 하므로
-// 원소 단위로도 검증해야 한다(코드 리뷰에서 지적됨).
+// 과거 JSONB에 잘못 저장된 수단이 있어도 정상적인 항목은 상세 화면에 표시한다.
 function asCustomPaymentMethods(value: unknown): CustomPaymentMethod[] {
-  return asArray<unknown>(value).filter(
-    (c): c is CustomPaymentMethod =>
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (c: unknown): c is CustomPaymentMethod =>
       typeof c === 'object' &&
       c !== null &&
       typeof (c as Record<string, unknown>).id === 'string' &&
@@ -56,23 +42,8 @@ export type RfpListRow = {
   buyerWsId: string;
 };
 
-export type BidDetailRow = {
-  id: string;
-  pgWsId: string;
-  pgWsName: string;
-  status: 'draft' | 'submitted' | 'withdrawn';
-  round: number;
-  settleCycle: string;
-  settleLimit: number;
-  guaranteeInsurance: number | null;
-  signupFee: number | null;
-  quoteTerms: QuoteTerms;
-  paymentFees: PaymentFeesDisplay;
-  customFees: CustomFeesDisplay;
-  memo: string;
-  submittedByName: string | null;
-  submittedAt: Date;
-};
+export type BidDetailRow = Omit<RawBidRow, keyof StoredQuoteConditions | 'settleLimit'> &
+  BidQuoteDetails & { settleLimit: number };
 
 type PgInvitationRow = Pick<typeof rfpInvitations.$inferSelect, 'pgWsId' | 'sentAt' | 'openedAt'> & {
   pgWsName: string;
@@ -108,7 +79,7 @@ type RfpDetailQueryRow = {
   gradeSource: string;
 };
 
-type RawBidRow = {
+type RawBidRow = StoredQuoteConditions & {
   id: string;
   pgWsId: string;
   pgWsName: string;
@@ -116,11 +87,6 @@ type RawBidRow = {
   round: number;
   settleCycle: string;
   settleLimit: string;
-  guaranteeInsurance: string | null;
-  signupFee: string | null;
-  quoteTerms: unknown;
-  paymentFees: unknown;
-  customFees: unknown;
   memo: string;
   submittedByName: string | null;
   submittedAt: Date;
@@ -293,32 +259,11 @@ export async function getRfpDetail(rfpId: string, db: DB = actionDb()) {
       .orderBy(asc(workspaces.name), asc(rfpInvitations.pgWsId)),
   ])) as [RawBidRow[], ContractRow[], AttachmentRow[], PgInvitationRow[]];
 
-  // numeric(precision,scale) 컬럼은 drizzle 이 문자열로 돌려준다 — 표시 전 변환.
-  const normalizedBids: BidDetailRow[] = rawBids.map((b: RawBidRow) => ({
-    ...b,
-    settleLimit: Number(b.settleLimit),
-    guaranteeInsurance: b.guaranteeInsurance == null ? null : Number(b.guaranteeInsurance),
-    signupFee: b.signupFee == null ? null : Number(b.signupFee),
-    quoteTerms: { _v: 1 },
-    paymentFees: asRecord(b.paymentFees) as PaymentFeesDisplay,
-    customFees: asRecord(b.customFees) as CustomFeesDisplay,
-  }));
-  for (let i = 0; i < normalizedBids.length; i++) {
-    const raw = asRecord(rawBids[i].quoteTerms);
-    if (raw._v === 1) continue;
-    const parsed = QuoteTermsSchema.safeParse(raw);
-    const terms = parsed.success
-      ? parsed.data
-      : {
-          _v: 2 as const,
-          signupFee: { state: 'unset' as const },
-          guaranteeInsurance: { state: 'unset' as const },
-          fees: {},
-        };
-    Object.assign(normalizedBids[i], projectQuoteTerms(terms), {
-      quoteTerms: terms,
-    });
-  }
+  const { bids: normalizedBids, feeRows } = readRfpBidQuotes(
+    rawBids.map((bid) => ({ ...bid, settleLimit: Number(bid.settleLimit) })),
+    rfp.requiredPaymentMethods,
+    customPaymentMethods,
+  );
 
   const bidIds = normalizedBids.map((b) => b.id);
   const contract: ContractRow | null = contractRow[0] ?? null;
@@ -353,6 +298,7 @@ export async function getRfpDetail(rfpId: string, db: DB = actionDb()) {
     customPaymentMethods,
     pgResponses: summarizePgResponses(invitations, rawBids),
     bids: normalizedBids,
+    feeRows,
     contract,
     attachments: rfpAttachments,
     proposalAttachments,

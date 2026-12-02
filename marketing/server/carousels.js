@@ -5,7 +5,7 @@ import { deckStock } from './stock.js';
 import { carouselAi, initCarouselAi } from './carousel-ai.js';
 import { voiceSettings } from './personas.js';
 import { brandFor } from './library.js';
-import { placeInDeck } from '../public/required-phrases.js';
+import { deckProblems, footerLimit, placeInDeck } from '../public/required-phrases.js';
 import { requireSource } from './media-sources.js';
 
 const defaults = {
@@ -73,7 +73,7 @@ function design(input = {}) {
     brand: string(input.brand ?? '', 100, '브랜드 이름'),
     logo: image(input.logo),
     // A small line drawn on every card; brand phrases for "모든 장" go here.
-    footer: string(input.footer ?? '', 200, '아래쪽 줄'),
+    footer: string(input.footer ?? '', footerLimit, '아래쪽 줄'),
   };
 }
 
@@ -98,12 +98,15 @@ function checkNewStock(ctx, deck, saved = []) {
     requireSource(ctx.db, ctx.workspaceId, 'stock');
 }
 
-function parseDeck(input, ctx) {
+function parseDeck(input, ctx, savedPhraseLanguage) {
+  const phraseLanguage = input.phraseLanguage ?? savedPhraseLanguage;
   const result = {
     title: string(input.title, 120, '카드뉴스 이름', true),
     design: design(input.design),
     slides: slides(input.slides, ctx),
   };
+  // Older create request IDs hash just title, design and slides.
+  if (phraseLanguage != null) result.phraseLanguage = string(phraseLanguage, 5000, '문구 언어');
   if (Buffer.byteLength(JSON.stringify(result)) > 5 * 1024 * 1024)
     throw new InputError('이미지를 줄여 카드뉴스 크기를 5MB 이하로 맞춰 주세요.', 413);
   return result;
@@ -141,13 +144,15 @@ export function initCarousels(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS carousels (
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     title TEXT NOT NULL, design TEXT NOT NULL, slides TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL
+    revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, phrase_language TEXT
   );
   CREATE TABLE IF NOT EXISTS carousel_creates (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id), request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
     deck_id TEXT NOT NULL, PRIMARY KEY(workspace_id,request_id)
   );
   CREATE INDEX IF NOT EXISTS carousels_workspace ON carousels(workspace_id, updated_at DESC);`);
+  if (!db.prepare('PRAGMA table_info(carousels)').all().some((column) => column.name === 'phrase_language'))
+    db.exec('ALTER TABLE carousels ADD COLUMN phrase_language TEXT');
   initCarouselAi(db);
 }
 
@@ -157,6 +162,7 @@ function read(row) {
     title: row.title,
     design: JSON.parse(row.design),
     slides: JSON.parse(row.slides),
+    ...(row.phrase_language != null && { phraseLanguage: row.phrase_language }),
     revision: row.revision,
     updatedAt: row.updated_at,
   };
@@ -235,10 +241,11 @@ export async function handleCarousels(ctx) {
       if (method !== 'POST') throw new InputError('허용하지 않는 요청입니다.', 405);
       // Brand required phrases are placed here so the editor, API and MCP drafts all get them.
       const draft = await generateDraft(body, generate);
-      send(
-        200,
-        placeInDeck(draft, voiceSettings(db, workspaceId).phrases, brandFor(db, workspaceId).language),
-      );
+      const { phrases } = voiceSettings(db, workspaceId);
+      const { language } = brandFor(db, workspaceId);
+      const placed = placeInDeck(draft, phrases, language);
+      const unplacedPhrases = deckProblems(placed, phrases, language);
+      send(200, { ...placed, phraseLanguage: language, ...(unplacedPhrases.length && { unplacedPhrases }) });
     } else if (!id && method === 'GET') {
       send(
         200,
@@ -276,7 +283,7 @@ export async function handleCarousels(ctx) {
         const newId = randomUUID(),
           updatedAt = new Date().toISOString();
         db.prepare(
-          'INSERT INTO carousels (id,workspace_id,title,design,slides,updated_at) VALUES(?,?,?,?,?,?)',
+          'INSERT INTO carousels (id,workspace_id,title,design,slides,updated_at,phrase_language) VALUES(?,?,?,?,?,?,?)',
         ).run(
           newId,
           workspaceId,
@@ -284,6 +291,7 @@ export async function handleCarousels(ctx) {
           JSON.stringify(deck.design),
           JSON.stringify(deck.slides),
           updatedAt,
+          deck.phraseLanguage ?? null,
         );
         if (requestId)
           db.prepare('INSERT INTO carousel_creates VALUES(?,?,?,?)').run(
@@ -315,18 +323,19 @@ export async function handleCarousels(ctx) {
             throw new InputError('다른 창에서 수정했습니다. 최신 버전을 다시 열어 주세요.', 409);
           send(200, { deleted: id });
         } else {
-          const deck = parseDeck(body, ctx);
+          const deck = parseDeck(body, ctx, row.phrase_language);
           checkNewStock(ctx, deck, JSON.parse(row.slides));
           const updatedAt = new Date().toISOString();
           const updated = db
             .prepare(
-              `UPDATE carousels SET title=?, design=?, slides=?, revision=revision+1, updated_at=?
+              `UPDATE carousels SET title=?, design=?, slides=?, phrase_language=?, revision=revision+1, updated_at=?
             WHERE workspace_id=? AND id=? AND revision=?`,
             )
             .run(
               deck.title,
               JSON.stringify(deck.design),
               JSON.stringify(deck.slides),
+              deck.phraseLanguage ?? null,
               updatedAt,
               workspaceId,
               id,
