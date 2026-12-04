@@ -66,6 +66,9 @@ describe('판매 상품 관리', () => {
   it('구매사 앱이 이름을 다시 대응시키는 정규화로 중복을 막는다', async () => {
     await savePgRecommendationProductAction(db, { ...input, name: 'Pet Care' });
     expect(await savePgRecommendationProductAction(db, { ...input, name: ' pet   care ' })).toEqual({ ok: false, error: 'DUPLICATE_PRODUCT_NAME' });
+    // 구매사 앱은 띄어쓰기·문장부호·전각 문자도 무시하고 대응시킨다.
+    for (const name of ['PetCare', 'pet·care', 'ｐｅｔ-ｃａｒｅ'])
+      expect(await savePgRecommendationProductAction(db, { ...input, name }), name).toEqual({ ok: false, error: 'DUPLICATE_PRODUCT_NAME' });
     // 자기 자신의 이름은 그대로 저장할 수 있다.
     const [{ id }] = await listPgRecommendationProducts(db);
     expect(await savePgRecommendationProductAction(db, { ...input, id, name: 'PET care' })).toEqual({ ok: true, id });
@@ -91,7 +94,7 @@ describe('판매 상품 관리', () => {
     const created = await savePgRecommendationProductAction(db, input) as { id: string };
     expect(await deletePgRecommendationProductAction(db, created.id)).toEqual({ ok: true });
     expect(await listPgRecommendationProducts(db)).toEqual([]);
-    expect((await audits()).at(-1)).toMatchObject({ action: 'pg_recommendation.product_delete', payload_json: { before: { name: '신선식품', groupId: FOOD } } });
+    expect((await audits()).at(-1)).toMatchObject({ action: 'pg_recommendation.product_delete', payload_json: { before: { name: '신선식품', category: '식품·음료', examples: '과일, 채소', keywords: ['농산물'], groupId: FOOD, sortOrder: 0 } } });
   });
 
   it('업종의 소속 상품을 통째로 정한다 — 넣은 상품은 옮기고 뺀 상품은 미연결로 돌린다', async () => {
@@ -102,7 +105,7 @@ describe('판매 상품 관리', () => {
     expect(links).toEqual({ 신선식품: FOOD, 가공식품: null, 도서: FOOD });
     expect((await audits()).at(-1)).toMatchObject({
       action: 'pg_recommendation.group_products_save', entity_type: 'pg_recommendation_group',
-      payload_json: { before: { productIds: [ids[0], ids[1]].sort() }, after: { productIds: [ids[0], ids[2]].sort() } },
+      payload_json: { before: { productIds: [ids[0], ids[1]].sort(), movedFrom: { [ids[2]]: BOOK } }, after: { productIds: [ids[0], ids[2]].sort() } },
     });
     expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [] })).toEqual({ ok: true });
     expect((await listPgRecommendationProducts(db)).every((row) => row.groupId === null)).toBe(true);

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { adminAuditLogs, pgRecommendationGroups, pgRecommendationMembers, workspaces } from '@/lib/db/schema';
+import { adminAuditLogs, pgRecommendationGroups, pgRecommendationMembers, pgRecommendationProducts, workspaces } from '@/lib/db/schema';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 
 const SaveInput = z.object({
@@ -87,7 +87,9 @@ export async function savePgRecommendationGroupAction(
     if (result.ok) revalidatePath('/pg-recommendations');
     return result;
   } catch (error) {
-    if ((error as { code?: string }).code === '23505') return { ok: false, error: 'DUPLICATE_GROUP_NAME' };
+    // drizzle 은 쿼리 오류를 DrizzleQueryError 로 감싸므로 Postgres 코드는 cause 에 있다.
+    const code = (error as { code?: unknown } | null)?.code ?? (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+    if (code === '23505') return { ok: false, error: 'DUPLICATE_GROUP_NAME' };
     throw error;
   }
 }
@@ -97,6 +99,9 @@ export async function deletePgRecommendationGroupAction(db: DB, groupId: string)
   if (!z.string().uuid().safeParse(groupId).success) return { ok: false, error: 'INVALID_INPUT' };
 
   const result: DeleteResult = await db.transaction(async (tx: DB) => {
+    // 삭제하면 소속 판매 상품의 연결이 끊긴다(ON DELETE SET NULL). 어떤 상품이었는지 감사 기록에 남긴다.
+    const products = await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts)
+      .where(eq(pgRecommendationProducts.groupId, groupId));
     const [group] = await tx.delete(pgRecommendationGroups)
       .where(eq(pgRecommendationGroups.id, groupId))
       .returning({ id: pgRecommendationGroups.id, name: pgRecommendationGroups.name });
@@ -106,7 +111,7 @@ export async function deletePgRecommendationGroupAction(db: DB, groupId: string)
       action: 'pg_recommendation.group_delete',
       entityType: 'pg_recommendation_group',
       entityId: groupId,
-      payloadJson: { before: { name: group.name }, after: {} },
+      payloadJson: { before: { name: group.name, productIds: products.map((row: { id: string }) => row.id).sort() }, after: {} },
     });
     return { ok: true };
   });

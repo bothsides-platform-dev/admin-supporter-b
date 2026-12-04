@@ -9,10 +9,14 @@ import { requireAdminPermission } from '@/lib/auth/admin-session';
 
 // 구매사 앱(bidit)과 맞춘 계약:
 // - 이름은 공백을 정리한 1~100자. 구매사 앱은 미연결 상품의 이름을 직접 입력 업종(최대 100자)으로 보내고
-//   서버가 같은 정규화(공백 정리·소문자)로 상품 이름과 다시 대응시킨다. 그래서 중복도 같은 정규화로 막는다.
+//   서버가 글자와 숫자만 남긴 키(띄어쓰기·문장부호·전각 문자·대소문자 무시)로 상품 이름과 다시 대응시킨다
+//   (bidit lib/rfp/pg-recommendation-rules.ts 의 productNameKey). 그래서 중복도 같은 키로 막는다.
 // - 연결 업종은 등록된 업종이거나 없음(null)이다.
 const clean = (value: string) => value.trim().replace(/\s+/g, ' ');
-const nameKey = (value: string) => clean(value).toLowerCase();
+const nameKey = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+|[\u318D\u119E]/gu, '');
+// drizzle 은 쿼리 오류를 DrizzleQueryError 로 감싸므로 Postgres 코드는 cause 에 있다.
+const isUniqueViolation = (error: unknown) =>
+  (error as { code?: unknown } | null)?.code === '23505' || (error as { cause?: { code?: unknown } } | null)?.cause?.code === '23505';
 
 const SaveInput = z.object({
   id: z.string().uuid().optional(),
@@ -76,7 +80,7 @@ export async function savePgRecommendationProductAction(db: DB, input: z.input<t
     if (result.ok) revalidate();
     return result;
   } catch (error) {
-    if ((error as { code?: string }).code === '23505') return { ok: false, error: 'DUPLICATE_PRODUCT_NAME' };
+    if (isUniqueViolation(error)) return { ok: false, error: 'DUPLICATE_PRODUCT_NAME' };
     throw error;
   }
 }
@@ -86,7 +90,10 @@ export async function deletePgRecommendationProductAction(db: DB, productId: str
   if (!z.string().uuid().safeParse(productId).success) return { ok: false, error: 'INVALID_INPUT' };
   const result: Result = await db.transaction(async (tx: DB) => {
     const [product] = await tx.delete(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, productId))
-      .returning({ name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, groupId: pgRecommendationProducts.groupId });
+      .returning({
+        name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, examples: pgRecommendationProducts.examples,
+        keywords: pgRecommendationProducts.keywords, groupId: pgRecommendationProducts.groupId, sortOrder: pgRecommendationProducts.sortOrder,
+      });
     if (!product) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
     await tx.insert(adminAuditLogs).values({
       actor: session.adminId,
@@ -112,10 +119,14 @@ export async function setPgRecommendationGroupProductsAction(db: DB, input: z.in
     const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, groupId)).for('update');
     if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
     const found = productIds.length
-      ? await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds))
+      ? await tx.select({ id: pgRecommendationProducts.id, groupId: pgRecommendationProducts.groupId }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds))
       : [];
     if (found.length !== productIds.length) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
     const before = await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.groupId, groupId));
+    // 다른 업종에서 옮겨 온 상품의 이전 업종. 옮겨 간 쪽 업종에는 기록이 따로 남지 않으므로 여기에 적는다.
+    const movedFrom = Object.fromEntries(found
+      .filter((row: { groupId: string | null }) => row.groupId && row.groupId !== groupId)
+      .map((row: { id: string; groupId: string }) => [row.id, row.groupId]));
     await tx.update(pgRecommendationProducts).set({ groupId: null, updatedAt: new Date() }).where(
       productIds.length
         ? and(eq(pgRecommendationProducts.groupId, groupId), notInArray(pgRecommendationProducts.id, productIds))
@@ -127,7 +138,7 @@ export async function setPgRecommendationGroupProductsAction(db: DB, input: z.in
       action: 'pg_recommendation.group_products_save',
       entityType: 'pg_recommendation_group',
       entityId: groupId,
-      payloadJson: { before: { productIds: before.map((row: { id: string }) => row.id).sort() }, after: { productIds: [...productIds].sort() } },
+      payloadJson: { before: { productIds: before.map((row: { id: string }) => row.id).sort(), movedFrom }, after: { productIds: [...productIds].sort() } },
     });
     return { ok: true };
   });
