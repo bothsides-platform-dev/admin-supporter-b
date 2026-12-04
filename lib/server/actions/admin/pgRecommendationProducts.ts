@@ -119,7 +119,7 @@ export async function setPgRecommendationGroupProductsAction(db: DB, input: z.in
     const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, groupId)).for('update');
     if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
     const found = productIds.length
-      ? await tx.select({ id: pgRecommendationProducts.id, groupId: pgRecommendationProducts.groupId }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds))
+      ? await tx.select({ id: pgRecommendationProducts.id, groupId: pgRecommendationProducts.groupId }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds)).orderBy(pgRecommendationProducts.id).for('update')
       : [];
     if (found.length !== productIds.length) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
     const before = await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.groupId, groupId));

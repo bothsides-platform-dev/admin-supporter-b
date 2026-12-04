@@ -98,14 +98,15 @@ describe('판매 상품 관리', () => {
   });
 
   it('업종의 소속 상품을 통째로 정한다 — 넣은 상품은 옮기고 뺀 상품은 미연결로 돌린다', async () => {
-    const ids = await Promise.all(['신선식품', '가공식품', '도서'].map(async (name, index) =>
-      ((await savePgRecommendationProductAction(db, { ...input, name, groupId: index === 2 ? BOOK : FOOD })) as { id: string }).id));
-    expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [ids[0], ids[2], ids[2]] })).toEqual({ ok: true });
+    const ids = await Promise.all(['신선식품', '가공식품', '도서', '상품권'].map(async (name, index) =>
+      ((await savePgRecommendationProductAction(db, { ...input, name, groupId: index === 2 ? BOOK : index === 3 ? null : FOOD })) as { id: string }).id));
+    expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [ids[0], ids[2], ids[2], ids[3]] })).toEqual({ ok: true });
     const links = Object.fromEntries((await listPgRecommendationProducts(db)).map((row) => [row.name, row.groupId]));
-    expect(links).toEqual({ 신선식품: FOOD, 가공식품: null, 도서: FOOD });
-    expect((await audits()).at(-1)).toMatchObject({
+    expect(links).toEqual({ 신선식품: FOOD, 가공식품: null, 도서: FOOD, 상품권: FOOD });
+    // movedFrom 에는 다른 업종에서 옮겨 온 상품만 남는다 — 이미 있던 상품과 미연결이던 상품은 넣지 않는다.
+    expect((await audits()).at(-1)).toEqual({
       action: 'pg_recommendation.group_products_save', entity_type: 'pg_recommendation_group',
-      payload_json: { before: { productIds: [ids[0], ids[1]].sort(), movedFrom: { [ids[2]]: BOOK } }, after: { productIds: [ids[0], ids[2]].sort() } },
+      payload_json: { before: { productIds: [ids[0], ids[1]].sort(), movedFrom: { [ids[2]]: BOOK } }, after: { productIds: [ids[0], ids[2], ids[3]].sort() } },
     });
     expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [] })).toEqual({ ok: true });
     expect((await listPgRecommendationProducts(db)).every((row) => row.groupId === null)).toBe(true);
