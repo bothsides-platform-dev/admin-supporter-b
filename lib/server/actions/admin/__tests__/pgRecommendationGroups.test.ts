@@ -23,6 +23,7 @@ const GROUP_B = '10000000-0000-4000-8000-000000000002';
 const PG_A = '20000000-0000-4000-8000-000000000001';
 const PG_B = '20000000-0000-4000-8000-000000000002';
 const BUYER = '20000000-0000-4000-8000-000000000003';
+const PRODUCT = '30000000-0000-4000-8000-000000000001';
 
 beforeEach(async () => {
   mocks.denied = false;
@@ -38,6 +39,12 @@ beforeEach(async () => {
     CREATE TABLE pg_recommendation_members (
       pg_ws_id uuid PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
       group_id uuid NOT NULL REFERENCES pg_recommendation_groups(id) ON DELETE CASCADE
+    );
+    CREATE TABLE pg_recommendation_products (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL UNIQUE, category text NOT NULL,
+      examples text NOT NULL DEFAULT '', keywords text[] NOT NULL DEFAULT '{}'::text[],
+      group_id uuid REFERENCES pg_recommendation_groups(id) ON DELETE SET NULL, sort_order integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE TABLE admin_audit_logs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL,
@@ -91,12 +98,21 @@ describe('PG 추천 업종 관리', () => {
     await client.exec(`
       INSERT INTO pg_recommendation_groups (id, name) VALUES ('${GROUP_A}', '여행');
       INSERT INTO pg_recommendation_members (pg_ws_id, group_id) VALUES ('${PG_A}', '${GROUP_A}');
+      INSERT INTO pg_recommendation_products (id, name, category, group_id) VALUES ('${PRODUCT}', '항공권', '여행', '${GROUP_A}');
     `);
     expect(await deletePgRecommendationGroupAction(db, GROUP_A)).toEqual({ ok: true });
     expect((await client.query('SELECT * FROM pg_recommendation_groups')).rows).toEqual([]);
     expect((await client.query('SELECT * FROM pg_recommendation_members')).rows).toEqual([]);
-    expect((await client.query<{ action: string }>('SELECT action FROM admin_audit_logs')).rows)
-      .toEqual([{ action: 'pg_recommendation.group_delete' }]);
+    // 소속 판매 상품은 남고 연결만 끊긴다. 어떤 상품이었는지는 감사 기록에 남는다.
+    expect((await client.query('SELECT id, group_id FROM pg_recommendation_products')).rows).toEqual([{ id: PRODUCT, group_id: null }]);
+    expect((await client.query('SELECT action, payload_json FROM admin_audit_logs')).rows)
+      .toEqual([{ action: 'pg_recommendation.group_delete', payload_json: { before: { name: '여행', productIds: [PRODUCT] }, after: {} } }]);
+  });
+
+  it('이미 있는 업종 이름은 안내 코드로 거부한다', async () => {
+    await client.exec(`INSERT INTO pg_recommendation_groups (id, name) VALUES ('${GROUP_A}', '여행')`);
+    expect(await savePgRecommendationGroupAction(db, { name: '여행', sortOrder: 0, pgWorkspaceIds: [] }))
+      .toEqual({ ok: false, error: 'DUPLICATE_GROUP_NAME' });
   });
 
   it('인증되지 않은 변경을 거부한다', async () => {

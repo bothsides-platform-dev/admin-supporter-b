@@ -1,0 +1,176 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdminSession: vi.fn(),
+  listSellers: vi.fn(),
+  listGroups: vi.fn(),
+  listProducts: vi.fn(),
+  actionDb: vi.fn(),
+}));
+vi.mock('@/lib/auth/admin-session', () => ({ requireAdminSession: mocks.requireAdminSession }));
+vi.mock('@/lib/server/queries/admin/sellers', () => ({ listSellers: mocks.listSellers }));
+vi.mock('@/lib/server/queries/admin/pgRecommendations', () => ({
+  listPgRecommendationGroups: mocks.listGroups,
+  listPgRecommendationProducts: mocks.listProducts,
+}));
+vi.mock('@/lib/server/actions/auth/_shared', () => ({ actionDb: mocks.actionDb }));
+vi.mock('@/lib/server/actions/admin/pgRecommendationGroups', () => ({
+  savePgRecommendationGroupAction: vi.fn(), deletePgRecommendationGroupAction: vi.fn(), importMccIndustriesAction: vi.fn(),
+}));
+vi.mock('@/lib/server/actions/admin/pgMatchingPolicy', () => ({ saveMatchingPolicyAction: vi.fn(), saveMatchingDefaultsAction: vi.fn() }));
+vi.mock('@/lib/server/actions/admin/pgRecommendationProducts', () => ({
+  savePgRecommendationProductAction: vi.fn(), deletePgRecommendationProductAction: vi.fn(), setPgRecommendationGroupProductsAction: vi.fn(),
+}));
+
+import { pgMatchingDefaults, pgMatchingPolicies } from '@/lib/db/schema';
+import IndustryManagementPage from '../page';
+import IndustryDetailPage from '../[groupId]/page';
+import ProductManagementPage from '../products/page';
+
+const BOOK = '10000000-0000-4000-8000-000000000001';
+const TRIP = '10000000-0000-4000-8000-000000000002';
+const PG_A = '20000000-0000-4000-8000-000000000001';
+const PG_B = '20000000-0000-4000-8000-000000000002';
+const fees = { micro: null, small1: null, small2: null, small3: null, general: null };
+const candidate = (pgWorkspaceId: string) => ({ pgWorkspaceId, reason: '확인된 입점 조건', feeNote: '', feesByTier: fees });
+const bookPolicy = { risk: 'white', candidates: [candidate(PG_B), candidate(PG_A)] };
+
+const products = [
+  { id: 'p-ebook', name: '전자책', category: '도서·문구', examples: '이북, 웹소설', keywords: ['이북'], groupId: BOOK, sortOrder: 0 },
+  { id: 'p-tour', name: '패키지 여행', category: '여행·숙박', examples: '', keywords: [], groupId: TRIP, sortOrder: 1 },
+  { id: 'p-voucher', name: '모바일 상품권', category: '상품권·환금성 상품', examples: '', keywords: [], groupId: null, sortOrder: 2 },
+];
+
+/** 속성 순서에 기대지 않고 그 상품의 체크박스가 선택돼 있는지 본다. */
+const checked = (html: string, productId: string) => {
+  const tag = html.match(/<input[^>]*>/g)?.find(input => input.includes(`value="${productId}"`));
+  if (!tag) throw new Error(`no checkbox for ${productId}`);
+  return /\schecked(=|\s|\/|>)/.test(tag);
+};
+
+/** 페이지가 쓰는 조회 모양만 흉내낸다: from() 을 바로 await 하거나 where() 를 붙인다. */
+function db(policies: { groupId: string; policy: unknown }[], defaults: { policy: unknown }[]) {
+  return {
+    select: () => ({
+      from: (table: unknown) => {
+        const rows = table === pgMatchingPolicies ? policies : table === pgMatchingDefaults ? defaults : [];
+        return Object.assign(Promise.resolve(rows), { where: async () => rows });
+      },
+    }),
+  };
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  const { MERCHANT_TIERS } = await import('@/lib/types/bid');
+  for (const key of Object.keys(fees)) delete (fees as Record<string, null>)[key];
+  for (const tier of MERCHANT_TIERS) (fees as Record<string, null>)[tier] = null;
+  mocks.requireAdminSession.mockResolvedValue({ adminId: 'ops@example.com', role: 'finance' });
+  mocks.listSellers.mockResolvedValue([
+    { id: PG_A, name: '가나페이', status: 'active', createdAt: new Date(0) },
+    { id: PG_B, name: '다라페이', status: 'active', createdAt: new Date(0) },
+  ]);
+  mocks.listGroups.mockResolvedValue([
+    { id: BOOK, name: '서적 판매', sortOrder: 0, mccCode: '5942', mccVersion: '2026-04', pgWorkspaceIds: [] },
+    { id: TRIP, name: '여행 상품', sortOrder: 1, mccCode: null, mccVersion: null, pgWorkspaceIds: [] },
+  ]);
+  mocks.listProducts.mockResolvedValue(products);
+  mocks.actionDb.mockReturnValue(db([{ groupId: BOOK, policy: bookPolicy }], [{ policy: { risk: 'gray', candidates: [candidate(PG_A)] } }]));
+});
+
+describe('업종 관리 목록', () => {
+  it('업종마다 접수 기준·추천 PG 순서·상품 수를 보여주고 상세로 연결한다', async () => {
+    const html = renderToStaticMarkup(await IndustryManagementPage({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain('업종 관리');
+    expect(html).toContain(`href="/pg-recommendations/${BOOK}"`);
+    expect(html).toContain('다라페이 → 가나페이');
+    expect(html).toContain('추천 PG 없음');
+    expect(html).toContain('href="/pg-recommendations/products"');
+    // 3개 중 연결 없는 상품 1개.
+    expect(html.replace(/<[^>]+>/g, '')).toContain('판매 상품 3개 중 1개는 연결된 업종이 없어');
+  });
+
+  it('인증이 실패하면 아무것도 읽지 않는다', async () => {
+    mocks.requireAdminSession.mockRejectedValue(new Error('UNAUTHENTICATED'));
+    await expect(IndustryManagementPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('UNAUTHENTICATED');
+    expect(mocks.listGroups).not.toHaveBeenCalled();
+    expect(mocks.actionDb).not.toHaveBeenCalled();
+  });
+});
+
+describe('업종 상세', () => {
+  const render = async (groupId: string, query = {}) =>
+    renderToStaticMarkup(await IndustryDetailPage({ params: Promise.resolve({ groupId }), searchParams: Promise.resolve(query) }));
+
+  it('추천 PG를 저장된 순서로 보여주고, 이 업종의 상품만 선택해 둔다', async () => {
+    const html = await render(BOOK);
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).toContain('지금 추천하는 PG사: 다라페이 → 가나페이');
+    expect(text).toContain('이 업종의 판매 상품 (1개)');
+    expect([checked(html, 'p-ebook'), checked(html, 'p-tour'), checked(html, 'p-voucher')]).toEqual([true, false, false]);
+    // 편집 권한이 있으면 잠그지 않는다.
+    expect(html).not.toContain('조회 전용입니다');
+    expect(html).not.toMatch(/<fieldset[^>]*\sdisabled=""/);
+    // 다른 업종에 속한 상품은 어디 소속인지 알려준다 — 선택하면 옮겨지기 때문이다.
+    expect(text).toContain('지금은 ‘여행 상품’ 업종');
+    expect(text).toContain('업종 삭제');
+  });
+
+  it('정책이 없는 업종은 미설정으로 열린다', async () => {
+    // 목의 where 는 조건을 보지 않으므로 이 업종의 정책 행이 없는 상태를 직접 만든다.
+    mocks.actionDb.mockReturnValue(db([], []));
+    const html = await render(TRIP);
+    expect(html.replace(/<[^>]+>/g, '')).toContain('미설정');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('이 업종의 판매 상품 (1개)');
+    expect([checked(html, 'p-ebook'), checked(html, 'p-tour')]).toEqual([false, true]);
+    expect(html.replace(/<[^>]+>/g, '')).not.toContain('지금 추천하는 PG사:');
+  });
+
+  it('편집 권한이 없으면 폼을 잠근다', async () => {
+    mocks.requireAdminSession.mockResolvedValue({ adminId: 'viewer@example.com', role: 'viewer' });
+    const html = await render(BOOK);
+    expect(html).toContain('조회 전용입니다');
+    expect(html).toMatch(/<fieldset[^>]*\sdisabled=""/);
+  });
+
+  it('없는 업종과 잘못된 ID는 404로 끝낸다', async () => {
+    await expect(render('10000000-0000-4000-8000-00000000ffff')).rejects.toThrow();
+    await expect(render('not-a-uuid')).rejects.toThrow();
+    // 잘못된 ID 로는 DB 를 읽지 않는다.
+    expect(mocks.listGroups).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('상품 관리', () => {
+  const render = async (query = {}) => renderToStaticMarkup(await ProductManagementPage({ searchParams: Promise.resolve(query) }));
+
+  it('상품마다 연결 업종을 보여주고, 연결 없는 상품을 기본 추천 PG로 표시한다', async () => {
+    const html = await render();
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(html).toContain('>상품 추가</h2>');
+    expect(html).not.toMatch(/<fieldset[^>]*\sdisabled=""/);
+    expect(text).toContain('등록된 상품 (3개)');
+    expect(text).toContain('전자책 · 도서·문구 · 업종: 서점과 도서');
+    expect(text).toContain('모바일 상품권 · 상품권·환금성 상품 · 연결 없음 — 기본 추천 PG');
+  });
+
+  it('상품이 없으면 첫 등록이 구매사 화면을 바꾼다고 알린다', async () => {
+    mocks.listProducts.mockResolvedValue([]);
+    const text = (await render()).replace(/<[^>]+>/g, '');
+    expect(text).toContain('상품을 한 개라도 등록하면');
+    expect(text).toContain('등록된 상품이 없어요');
+  });
+
+  it('편집 권한이 없으면 추가 폼을 숨기고 수정 폼을 잠근다', async () => {
+    mocks.requireAdminSession.mockResolvedValue({ adminId: 'viewer@example.com', role: 'viewer' });
+    const html = await render();
+    expect(html).not.toContain('>상품 추가</h2>');
+    expect(html).toMatch(/<fieldset[^>]*\sdisabled=""/);
+  });
+
+  it('저장 오류를 사람이 읽는 문장으로 보여준다', async () => {
+    const text = (await render({ error: 'DUPLICATE_PRODUCT_NAME' })).replace(/<[^>]+>/g, '');
+    expect(text).toContain('같은 이름의 상품이 이미 있어요');
+  });
+});

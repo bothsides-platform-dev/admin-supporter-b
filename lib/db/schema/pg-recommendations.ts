@@ -21,3 +21,22 @@ export const pgRecommendationMembers = pgTable(
   },
   (table) => [index('pg_recommendation_members_group_idx').on(table.groupId)],
 );
+
+// 구매사가 견적 작성에서 고르는 판매 상품. 상품을 고르면 연결 업종(group_id)이 PG 추천의 업종이 된다.
+// 미연결 상품은 상품 이름이 직접 입력 업종이 되어 기본 추천 PG 로 간다. 업종 삭제는 연결만 끊는다.
+// 테이블 소유권은 구매사 저장소(bidit)에 있다 — scripts/migrations/20261204-product-catalog.sql 과 같은 모양을 유지한다.
+export const pgRecommendationProducts = pgTable(
+  'pg_recommendation_products',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull().unique(),
+    category: text('category').notNull(),
+    examples: text('examples').notNull().default(''),
+    keywords: text('keywords').array().notNull().default(sql`'{}'::text[]`),
+    groupId: uuid('group_id').references(() => pgRecommendationGroups.id, { onDelete: 'set null' }),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`now()`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`now()`),
+  },
+  (table) => [index('pg_recommendation_products_group_idx').on(table.groupId)],
+);
