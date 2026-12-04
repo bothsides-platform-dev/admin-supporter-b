@@ -1,0 +1,136 @@
+'use server';
+
+import { randomUUID } from 'node:crypto';
+import { and, eq, inArray, ne, notInArray } from 'drizzle-orm';
+import { z } from 'zod';
+import { revalidatePath } from 'next/cache';
+import { adminAuditLogs, pgRecommendationGroups, pgRecommendationProducts } from '@/lib/db/schema';
+import { requireAdminPermission } from '@/lib/auth/admin-session';
+
+// 구매사 앱(bidit)과 맞춘 계약:
+// - 이름은 공백을 정리한 1~100자. 구매사 앱은 미연결 상품의 이름을 직접 입력 업종(최대 100자)으로 보내고
+//   서버가 같은 정규화(공백 정리·소문자)로 상품 이름과 다시 대응시킨다. 그래서 중복도 같은 정규화로 막는다.
+// - 연결 업종은 등록된 업종이거나 없음(null)이다.
+const clean = (value: string) => value.trim().replace(/\s+/g, ' ');
+const nameKey = (value: string) => clean(value).toLowerCase();
+
+const SaveInput = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().transform(clean).pipe(z.string().min(1).max(100)),
+  category: z.string().transform(clean).pipe(z.string().min(1).max(40)),
+  examples: z.string().transform(clean).pipe(z.string().max(200)),
+  keywords: z.array(z.string().transform(clean).pipe(z.string().min(1).max(40))).max(30),
+  groupId: z.string().uuid().nullable(),
+  sortOrder: z.number().int().min(0).max(10000),
+}).strict();
+const GroupProductsInput = z.object({
+  groupId: z.string().uuid(),
+  productIds: z.array(z.string().uuid()).max(2000),
+}).strict();
+
+type SaveResult = { ok: true; id: string } | { ok: false; error: string };
+type Result = { ok: true } | { ok: false; error: string };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DB = any;
+
+const revalidate = () => revalidatePath('/pg-recommendations', 'layout');
+
+export async function savePgRecommendationProductAction(db: DB, input: z.input<typeof SaveInput>): Promise<SaveResult> {
+  const session = await requireAdminPermission('recommendation.edit');
+  const parsed = SaveInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: 'INVALID_INPUT' };
+  const { id: inputId, ...fields } = parsed.data;
+  const values = { ...fields, keywords: [...new Set(fields.keywords)] };
+
+  try {
+    const result: SaveResult = await db.transaction(async (tx: DB) => {
+      const fieldsOf = {
+        name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, examples: pgRecommendationProducts.examples,
+        keywords: pgRecommendationProducts.keywords, groupId: pgRecommendationProducts.groupId, sortOrder: pgRecommendationProducts.sortOrder,
+      };
+      const before = inputId
+        ? (await tx.select(fieldsOf).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, inputId)).limit(1))[0]
+        : null;
+      if (inputId && !before) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
+      if (values.groupId) {
+        const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, values.groupId));
+        if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
+      }
+      const others = await tx.select({ name: pgRecommendationProducts.name }).from(pgRecommendationProducts)
+        .where(inputId ? ne(pgRecommendationProducts.id, inputId) : undefined);
+      if (others.some((row: { name: string }) => nameKey(row.name) === nameKey(values.name))) return { ok: false, error: 'DUPLICATE_PRODUCT_NAME' };
+
+      const id = inputId ?? randomUUID();
+      if (inputId) await tx.update(pgRecommendationProducts).set({ ...values, updatedAt: new Date() }).where(eq(pgRecommendationProducts.id, inputId));
+      else await tx.insert(pgRecommendationProducts).values({ id, ...values });
+      await tx.insert(adminAuditLogs).values({
+        actor: session.adminId,
+        action: 'pg_recommendation.product_save',
+        entityType: 'pg_recommendation_product',
+        entityId: id,
+        payloadJson: { before: before ?? {}, after: values },
+      });
+      return { ok: true, id };
+    });
+    if (result.ok) revalidate();
+    return result;
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') return { ok: false, error: 'DUPLICATE_PRODUCT_NAME' };
+    throw error;
+  }
+}
+
+export async function deletePgRecommendationProductAction(db: DB, productId: string): Promise<Result> {
+  const session = await requireAdminPermission('recommendation.edit');
+  if (!z.string().uuid().safeParse(productId).success) return { ok: false, error: 'INVALID_INPUT' };
+  const result: Result = await db.transaction(async (tx: DB) => {
+    const [product] = await tx.delete(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, productId))
+      .returning({ name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, groupId: pgRecommendationProducts.groupId });
+    if (!product) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
+    await tx.insert(adminAuditLogs).values({
+      actor: session.adminId,
+      action: 'pg_recommendation.product_delete',
+      entityType: 'pg_recommendation_product',
+      entityId: productId,
+      payloadJson: { before: product, after: {} },
+    });
+    return { ok: true };
+  });
+  if (result.ok) revalidate();
+  return result;
+}
+
+/** 한 업종에 속한 판매 상품을 통째로 정한다. 목록에 든 상품은 이 업종으로 옮기고, 빠진 상품은 미연결로 돌린다. */
+export async function setPgRecommendationGroupProductsAction(db: DB, input: z.input<typeof GroupProductsInput>): Promise<Result> {
+  const session = await requireAdminPermission('recommendation.edit');
+  const parsed = GroupProductsInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: 'INVALID_INPUT' };
+  const { groupId } = parsed.data;
+  const productIds = [...new Set(parsed.data.productIds)];
+  const result: Result = await db.transaction(async (tx: DB) => {
+    const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, groupId)).for('update');
+    if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
+    const found = productIds.length
+      ? await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds))
+      : [];
+    if (found.length !== productIds.length) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
+    const before = await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.groupId, groupId));
+    await tx.update(pgRecommendationProducts).set({ groupId: null, updatedAt: new Date() }).where(
+      productIds.length
+        ? and(eq(pgRecommendationProducts.groupId, groupId), notInArray(pgRecommendationProducts.id, productIds))
+        : eq(pgRecommendationProducts.groupId, groupId),
+    );
+    if (productIds.length) await tx.update(pgRecommendationProducts).set({ groupId, updatedAt: new Date() }).where(inArray(pgRecommendationProducts.id, productIds));
+    await tx.insert(adminAuditLogs).values({
+      actor: session.adminId,
+      action: 'pg_recommendation.group_products_save',
+      entityType: 'pg_recommendation_group',
+      entityId: groupId,
+      payloadJson: { before: { productIds: before.map((row: { id: string }) => row.id).sort() }, after: { productIds: [...productIds].sort() } },
+    });
+    return { ok: true };
+  });
+  if (result.ok) revalidate();
+  return result;
+}

@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { pgRecommendationGroups, pgRecommendationMembers, workspaces } from '@/lib/db/schema';
+import { pgRecommendationGroups, pgRecommendationMembers, pgRecommendationProducts, workspaces } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -44,4 +44,28 @@ export async function listPgRecommendationGroups(
     ...group,
     pgWorkspaceIds: idsByGroup.get(group.id) ?? [],
   }));
+}
+
+export type PgRecommendationProductRow = {
+  id: string;
+  name: string;
+  category: string;
+  examples: string;
+  keywords: string[];
+  groupId: string | null;
+  sortOrder: number;
+};
+
+/** 판매 상품 전부 — 구매사 화면과 같은 순서(표시 순서, 이름). */
+export async function listPgRecommendationProducts(db: DB = actionDb()): Promise<PgRecommendationProductRow[]> {
+  return db.select({
+    id: pgRecommendationProducts.id,
+    name: pgRecommendationProducts.name,
+    category: pgRecommendationProducts.category,
+    examples: pgRecommendationProducts.examples,
+    keywords: pgRecommendationProducts.keywords,
+    groupId: pgRecommendationProducts.groupId,
+    sortOrder: pgRecommendationProducts.sortOrder,
+  }).from(pgRecommendationProducts)
+    .orderBy(asc(pgRecommendationProducts.sortOrder), asc(pgRecommendationProducts.name));
 }

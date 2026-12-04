@@ -195,6 +195,17 @@ DB 변경이나 기존 알림 재발송은 필요하지 않다. 배포 후 기�
 
 세부 운영·복구 방법은 메인 앱의 `docs/PG_MATCHING_ROLLOUT.md`를 따른다. PG가 여러 업종의 추천 후보가 될 수 있지만, 실제 수용 가능 업종과 요율은 운영자가 확인한 값만 등록한다.
 
+### 업종 관리·판매 상품 배포 (0.11.0.0)
+
+업종 관리 화면(`/pg-recommendations`)이 `pg_recommendation_products` 테이블을 읽는다. **테이블이 없으면 업종 목록·업종 상세·상품 관리가 열리지 않으므로** DDL을 먼저 적용한다. 이 레포는 마이그레이션을 실행하지 않는다.
+
+1. 메인 앱의 `scripts/migrations/20261204-product-catalog.sql`(테이블·인덱스)을 공유 DB에 적용한다. 테이블이 비어 있는 동안 구매사 화면은 바뀌지 않는다.
+2. 이 레포와 메인 앱을 배포한다. 순서는 상관없지만 둘 다 올린 뒤에 3번으로 간다.
+3. 메인 앱의 `scripts/migrations/20261204-product-catalog-seed.sql`(초기 상품 목록, 한 번만 들어간다)을 적용한다. 이때부터 구매사 견적 작성이 상품 질문을 보여준다.
+4. `/pg-recommendations/products`에서 연결 없는 상품을 훑어보고, 업종 상세에서 소속 상품과 추천 PG를 확인한다.
+
+되돌리려면 상품을 모두 지운다(`DELETE FROM pg_recommendation_products`) — 구매사 화면이 업종 질문으로 돌아간다. 상세 순서와 알려진 한계는 메인 앱의 `docs/PRODUCT_CATALOG_ROLLOUT.md`를 따른다.
+
 ### 장기합의서 표준 수수료 배포
 
 `/agreement-rates`는 메인 앱이 소유하는 `pg_agreement_rates` 테이블을 사용한다. 메인 앱의 추가 DDL을 먼저 적용하고 관리자 앱을 배포해 PG별 표준 요율을 등록한 다음, 메인 앱의 장기합의서 기능을 배포한다. 입력 규칙과 상세 순서는 [장기합의서 수수료 기준](LONG_TERM_AGREEMENT_RATES.md)을 따른다.

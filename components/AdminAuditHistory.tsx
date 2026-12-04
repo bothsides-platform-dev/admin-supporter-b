@@ -19,7 +19,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'rfp.extend': '마감 연장', 'rfp.hard_delete': 'RFP 영구 삭제', 'pg_matching.policy_save': 'PG 매칭 정책 저장',
   'agreement_rates.saved': '수수료 기준 변경',
   'membership.approve': '멤버 승인', 'membership.reject': '멤버 반려',
-  'pg_recommendation.group_save': 'PG 추천 그룹 저장', 'pg_recommendation.group_delete': 'PG 추천 그룹 삭제',
+  'pg_recommendation.group_save': '업종 저장', 'pg_recommendation.group_delete': '업종 삭제',
+  'pg_recommendation.product_save': '판매 상품 저장', 'pg_recommendation.product_delete': '판매 상품 삭제',
+  'pg_recommendation.group_products_save': '업종 소속 상품 변경',
   'workspace.grade.update': '영중소구간 변경', 'rfp.extend_deadline': '마감 연장',
   'rfp.reminder.send': '리마인더 요청 (발송 미확인)', 'bid.withdraw': '입찰 철회',
   'agreement_rates.update': '수수료 기준 변경',
@@ -32,7 +34,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   workspace: '워크스페이스', user: '회원', admin_note: '노트', note: '노트',
   rfp: 'RFP', bid: '입찰', verification_application: '심사 신청',
   workspace_member: '워크스페이스 멤버', pg_agreement_rates: '수수료 기준',
-  pg_recommendation_group: 'PG 추천 그룹', admin_user: '관리자 계정', followup: '후속 업무',
+  pg_recommendation_group: '업종', pg_recommendation_product: '판매 상품', admin_user: '관리자 계정', followup: '후속 업무',
 };
 
 export function auditEntityHref(log: AuditLogRow, workspaceType?: 'buyer' | 'pg' | null, bidRfpId?: string | null): string | null {
@@ -43,7 +45,9 @@ export function auditEntityHref(log: AuditLogRow, workspaceType?: 'buyer' | 'pg'
     case 'verification_application': return `/review/${log.entityId}`;
     case 'workspace': case 'workspace_member': case 'pg_agreement_rates': return workspaceType === 'buyer' ? `/buyers/${log.entityId}` : workspaceType === 'pg' ? `/sellers/${log.entityId}` : null;
     case 'bid': return bidRfpId ? `/rfps/${bidRfpId}` : null;
-    case 'pg_recommendation_group': return '/pg-recommendations';
+    // 삭제된 업종의 상세는 없으므로 삭제 기록은 목록으로 보낸다.
+    case 'pg_recommendation_group': return log.action === 'pg_recommendation.group_delete' ? '/pg-recommendations' : `/pg-recommendations/${log.entityId}`;
+    case 'pg_recommendation_product': return '/pg-recommendations/products';
     case 'admin_user': return '/admins';
     default: return null;
   }

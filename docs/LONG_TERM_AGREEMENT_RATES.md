@@ -13,6 +13,6 @@
 
 DDL 소유자는 bidit이다. 먼저 bidit의 `scripts/migrations/long-term-agreements.sql`을 적용한 뒤 이 콘솔을 배포하고 표준 요율을 등록한다. 마지막으로 bidit 공통 합의서 버전을 배포한다. 이 콘솔에서 DDL을 임의 생성/삭제하지 않는다. 상세 운영 순서는 bidit의 `docs/LONG_TERM_AGREEMENT_ROLLOUT.md`를 따른다.
 
-저장 스키마와 요율 키의 정식 짝은 bidit `lib/contract-doc/agreement.ts`와 이 레포 `lib/agreement-rates.ts`다. 결제수단/등급이 추가되면 두 레포를 함께 확인한다. 기존 PG 추천 기준(`/pg-recommendations`)의 예상 수수료 정책과는 별개다.
+저장 스키마와 요율 키의 정식 짝은 bidit `lib/contract-doc/agreement.ts`와 이 레포 `lib/agreement-rates.ts`다. 결제수단/등급이 추가되면 두 레포를 함께 확인한다. 업종 관리(`/pg-recommendations`)의 예상 수수료 정책과는 별개다.
 
 검증: `pnpm test` · `pnpm typecheck` · `pnpm lint`.

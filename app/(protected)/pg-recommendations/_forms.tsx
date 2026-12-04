@@ -1,0 +1,126 @@
+import { redirect } from 'next/navigation';
+import { MERCHANT_TIERS, MERCHANT_TIER_LABELS } from '@/lib/types/bid';
+import { parseMatchingFeesForm, type MatchingPolicy } from '@/lib/pg-matching-policy';
+import { savePgMatchingPolicyAction, savePgMatchingDefaultsAction } from '@/lib/server/actions/admin/pgMatchingPolicy';
+import { savePgRecommendationGroupAction } from '@/lib/server/actions/admin/pgRecommendationGroups';
+import { actionDb } from '@/lib/server/actions/auth/_shared';
+import type { PgRecommendationGroupRow } from '@/lib/server/queries/admin/pgRecommendations';
+import type { listSellers } from '@/lib/server/queries/admin/sellers';
+
+// 업종 관리의 세 화면(목록·업종 상세·상품 관리)이 함께 쓰는 안내와 폼.
+
+const ERRORS: Record<string, string> = {
+  INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·추천 사유·등급별 요율과 적용 조건을 다시 봐주세요.',
+  PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
+  GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
+  DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
+  PRODUCT_NOT_FOUND: '해당 상품을 찾을 수 없어요. 새로고침해주세요.',
+  DUPLICATE_PRODUCT_NAME: '같은 이름의 상품이 이미 있어요. 띄어쓰기와 대소문자만 다른 이름도 같은 상품으로 봐요.',
+};
+
+export const RISK_LABELS: Record<MatchingPolicy['risk'], string> = {
+  unconfigured: '미설정',
+  white: 'White · 일반',
+  gray: 'Gray · 추가 검토',
+  black: 'Black · 접수 불가',
+};
+
+export const inputClass = 'w-full rounded border border-outline-variant bg-surface px-3 py-2 text-body-small text-on-surface';
+export const primaryButtonClass = 'rounded bg-primary px-4 py-2 text-label-small text-on-primary hover:bg-primary/90';
+
+/** 리디렉트 뒤의 저장·오류 안내. `savedMessage` 는 화면마다 다른 성공 문구다. */
+export function Notices({ error, saved, savedMessage = '저장했어요.' }: { error?: string; saved?: string; savedMessage?: string }) {
+  return <>
+    {error && <p role="alert" className="rounded border border-error px-4 py-3 text-body-small text-error">{ERRORS[error] ?? '저장하지 못했어요. 다시 시도해주세요.'}</p>}
+    {saved && !error && <p role="status" className="rounded border border-outline-variant px-4 py-3 text-body-small text-on-surface">{savedMessage}</p>}
+  </>;
+}
+
+/** 업종 이름·표시 순서. 새 업종은 만든 뒤 그 업종의 상세로 이동해 추천 PG 를 이어서 정한다. */
+export function GroupForm({ group, returnTo }: { group?: PgRecommendationGroupRow; returnTo: string }) {
+  async function save(formData: FormData) {
+    'use server';
+    const result = await savePgRecommendationGroupAction(actionDb(), {
+      id: group?.id,
+      name: String(formData.get('name') ?? ''),
+      sortOrder: Number(formData.get('sortOrder')),
+      // 예전 PG 연결(pg_recommendation_members)은 이 화면에서 바꾸지 않는다 — 그대로 다시 보낸다.
+      pgWorkspaceIds: group?.pgWorkspaceIds ?? [],
+    });
+    if (!result.ok) redirect(`${returnTo}?error=${encodeURIComponent(result.error)}`);
+    redirect(group ? `${returnTo}?saved=1` : `/pg-recommendations/${result.id}?saved=1`);
+  }
+  const prefix = group?.id ?? 'new';
+  return (
+    <form action={save} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">
+      <label className="space-y-1 text-label-small text-on-surface-variant" htmlFor={`${prefix}-name`}>
+        <span className="block">업종 이름</span>
+        <input id={`${prefix}-name`} name="name" required maxLength={60} defaultValue={group?.name ?? ''} className={inputClass} />
+      </label>
+      <label className="space-y-1 text-label-small text-on-surface-variant" htmlFor={`${prefix}-order`}>
+        <span className="block">표시 순서</span>
+        <input id={`${prefix}-order`} name="sortOrder" type="number" min={0} max={1000} required defaultValue={group?.sortOrder ?? 0} className={`${inputClass} md-numeric`} />
+      </label>
+      <button type="submit" className={primaryButtonClass}>{group ? '변경 저장' : '업종 만들기'}</button>
+    </form>
+  );
+}
+
+type SellerOption = Awaited<ReturnType<typeof listSellers>>[number];
+
+/** 접수 기준과 추천 PG. `groupId` 가 없으면 기본 추천 PG(항상 추가 검토)를 저장한다. */
+export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', candidates: [] }, returnTo }: {
+  groupId?: string; sellers: SellerOption[]; policy?: MatchingPolicy; returnTo: string;
+}) {
+  async function savePolicy(form: FormData) {
+    'use server';
+    const selected = form.getAll('candidate').map(String);
+    const candidates = selected.map(id => ({
+      pgWorkspaceId: id,
+      reason: String(form.get(`${id}:reason`) ?? ''),
+      feesByTier: parseMatchingFeesForm(form, id),
+      feeNote: String(form.get(`${id}:note`) ?? ''),
+    })).sort((a, b) => Number(form.get(`${a.pgWorkspaceId}:order`)) - Number(form.get(`${b.pgWorkspaceId}:order`)));
+    const result = groupId
+      ? await savePgMatchingPolicyAction(actionDb(), { groupId, policy: { risk: String(form.get('risk')) as MatchingPolicy['risk'], candidates } })
+      : await savePgMatchingDefaultsAction(actionDb(), { risk: 'gray', candidates });
+    if (!result.ok) redirect(`${returnTo}?error=${encodeURIComponent(result.error)}`);
+    redirect(`${returnTo}?saved=1`);
+  }
+  const rank = (id: string) => { const i = policy.candidates.findIndex(c => c.pgWorkspaceId === id); return i < 0 ? 10000 : i; };
+  const ordered = [...sellers].sort((a, b) => rank(a.id) - rank(b.id));
+  const recommended = ordered.filter(seller => rank(seller.id) < 10000);
+  return <form action={savePolicy} className="space-y-4">
+    {groupId ? <label className="block space-y-1 text-body-small">접수 기준
+      <select name="risk" defaultValue={policy.risk} className={inputClass}>
+        <option value="unconfigured">미설정 — 기본 추천 PG 사용</option>
+        <option value="white">White: 일반 업종</option>
+        <option value="gray">Gray: 추가 검토</option>
+        <option value="black">Black: 접수 불가</option>
+      </select>
+    </label> : <p className="text-body-small">기본 추천은 추가 검토 대상으로 안내해요. 활성 PG사를 한 곳 이상 선택해주세요.</p>}
+    <p className="text-body-small" role="status">
+      {recommended.length > 0
+        ? <>지금 추천하는 PG사: {recommended.map((seller, index) => <span key={seller.id}>{index > 0 && ' → '}<strong>{seller.name}</strong>{seller.status !== 'active' && ' (비활성)'}</span>)}</>
+        : groupId ? '추천하는 PG사가 없어요. 아래에서 PG사를 골라 주세요. 고르지 않으면 기본 추천 PG를 안내해요.' : '추천하는 PG사가 없어요.'}
+    </p>
+    <p className="text-body-small text-on-surface-variant">추천할 PG사를 펼쳐 ‘추천에 포함하기’를 선택해요. 우선순위 숫자가 작은 PG사를 먼저 추천하고, 활성 PG사만 구매사에게 보여요. 접수 불가 업종은 추천하지 않아요.</p>
+    <div className="space-y-2">
+      {ordered.map((seller, index) => {
+        const candidate = policy.candidates.find(c => c.pgWorkspaceId === seller.id);
+        return <details key={seller.id} open={!!candidate} className="rounded border border-outline-variant p-3">
+          <summary className="cursor-pointer text-body-small">{seller.name}, {candidate ? '추천에 포함' : '미포함'}{seller.status !== 'active' ? ', 비활성' : ''}</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="flex items-center gap-2 text-body-small"><input type="checkbox" name="candidate" value={seller.id} disabled={!groupId && seller.status !== 'active'} defaultChecked={!!candidate} />추천에 포함하기</label>
+            <label className="text-body-small">우선순위<input className={`${inputClass} md-numeric`} type="number" min={1} max={1000} name={`${seller.id}:order`} defaultValue={index + 1} /></label>
+            <label className="text-body-small sm:col-span-2">추천 사유<input className={inputClass} maxLength={300} name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
+            {MERCHANT_TIERS.map(tier => <label key={tier} className="text-body-small">{MERCHANT_TIER_LABELS[tier]} 판가 수수료 (%)<input className={`${inputClass} md-numeric`} type="number" step="any" min={0} max={100} name={`${seller.id}:${tier}`} defaultValue={candidate?.feesByTier[tier] ?? ''} /></label>)}
+            <label className="text-body-small sm:col-span-2">요율 적용 조건 (요율 입력 시 필수)<input className={inputClass} maxLength={300} placeholder="부가세, 결제수단, 심사 조건 등" name={`${seller.id}:note`} defaultValue={candidate?.feeNote ?? ''} /></label>
+          </div>
+        </details>;
+      })}
+    </div>
+    <p className="text-body-small text-on-surface-variant">구매사의 현재 등급에 해당하는 판가만 안내해요. 해당 요율을 비우면 수수료는 견적에서 안내한다고 표시해요.</p>
+    <button type="submit" className={primaryButtonClass}>{groupId ? '접수 기준과 추천 PG 저장' : '기본 추천 PG 저장'}</button>
+  </form>;
+}
