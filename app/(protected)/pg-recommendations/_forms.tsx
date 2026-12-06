@@ -120,7 +120,7 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
         </details>;
       })}
     </div>
-    <p className="text-body-small text-on-surface-variant">구매사의 현재 등급에 해당하는 판가만 안내해요. 해당 요율을 비우면 수수료는 견적에서 안내한다고 표시해요.</p>
+    <p className="text-body-small text-on-surface-variant">구매사가 상담할 PG사를 처음 고를 때는 등급과 무관하게 영세 판가를 “영세 기준 수수료”로 강조해요. 거절·철회 뒤 다음 PG사를 고를 때는 구매사의 현재 등급 판가를 안내해요. 안내할 요율을 비우면 수수료는 견적에서 안내한다고 표시해요.</p>
     <button type="submit" className={primaryButtonClass}>{groupId ? '접수 기준과 추천 PG 저장' : '기본 추천 PG 저장'}</button>
   </form>;
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0.1] - 2026-12-07
+
+### Changed
+
+- 업종 상세의 판가 안내 문구를 고쳤어요. 구매사가 상담할 PG사를 처음 고를 때는 영세 판가를 “영세 기준 수수료”로 강조하고, 다음 PG사를 고를 때는 현재 등급 판가를 안내해요. 입력란과 저장 방식은 그대로예요.
+
 ## [0.11.0.0] - 2026-12-04
 
 ### Added
