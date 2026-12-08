@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { MERCHANT_TIERS, MERCHANT_TIER_LABELS } from '@/lib/types/bid';
-import { parseMatchingFeesForm, type MatchingPolicy } from '@/lib/pg-matching-policy';
+import { parseMatchingFeesForm, parseMatchingTextForm, type MatchingPolicy } from '@/lib/pg-matching-policy';
 import { savePgMatchingPolicyAction, savePgMatchingDefaultsAction } from '@/lib/server/actions/admin/pgMatchingPolicy';
 import { savePgRecommendationGroupAction } from '@/lib/server/actions/admin/pgRecommendationGroups';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
@@ -10,7 +10,7 @@ import type { listSellers } from '@/lib/server/queries/admin/sellers';
 // 업종 관리의 세 화면(목록·업종 상세·상품 관리)이 함께 쓰는 안내와 폼.
 
 const ERRORS: Record<string, string> = {
-  INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·추천 사유·등급별 요율과 적용 조건을 다시 봐주세요.',
+  INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·등급별 요율과 적용 조건을 다시 봐주세요.',
   PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
   GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
   DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
@@ -77,7 +77,7 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
     const selected = form.getAll('candidate').map(String);
     const candidates = selected.map(id => ({
       pgWorkspaceId: id,
-      reason: String(form.get(`${id}:reason`) ?? ''),
+      ...parseMatchingTextForm(form, id),
       feesByTier: parseMatchingFeesForm(form, id),
       feeNote: String(form.get(`${id}:note`) ?? ''),
     })).sort((a, b) => Number(form.get(`${a.pgWorkspaceId}:order`)) - Number(form.get(`${b.pgWorkspaceId}:order`)));
@@ -113,13 +113,15 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="flex items-center gap-2 text-body-small"><input type="checkbox" name="candidate" value={seller.id} disabled={!groupId && seller.status !== 'active'} defaultChecked={!!candidate} />추천에 포함하기</label>
             <label className="text-body-small">우선순위<input className={`${inputClass} md-numeric`} type="number" min={1} max={1000} name={`${seller.id}:order`} defaultValue={index + 1} /></label>
-            <label className="text-body-small sm:col-span-2">추천 사유<input className={inputClass} maxLength={300} name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
+            <label className="text-body-small sm:col-span-2">한 줄 요약<input className={inputClass} maxLength={300} placeholder="추천하는 이유를 한 문장으로 적어 주세요." name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
+            <label className="text-body-small sm:col-span-2">상세 설명 (선택)<textarea className={inputClass} rows={4} maxLength={500} placeholder="요약을 뒷받침하는 근거를 적어 주세요." name={`${seller.id}:detail`} defaultValue={candidate?.detail ?? ''} /></label>
             {MERCHANT_TIERS.map(tier => <label key={tier} className="text-body-small">{MERCHANT_TIER_LABELS[tier]} 판가 수수료 (%)<input className={`${inputClass} md-numeric`} type="number" step="any" min={0} max={100} name={`${seller.id}:${tier}`} defaultValue={candidate?.feesByTier[tier] ?? ''} /></label>)}
             <label className="text-body-small sm:col-span-2">요율 적용 조건 (요율 입력 시 필수)<input className={inputClass} maxLength={300} placeholder="부가세, 결제수단, 심사 조건 등" name={`${seller.id}:note`} defaultValue={candidate?.feeNote ?? ''} /></label>
           </div>
         </details>;
       })}
     </div>
+    <p className="text-body-small text-on-surface-variant">한 줄 요약은 구매사 추천 화면의 모든 PG사에 보여요. 상세 설명은 500자까지 적을 수 있고, 우선순위가 가장 높아 우선 추천으로 보이는 PG사에만 요약 아래에 보여요.</p>
     <p className="text-body-small text-on-surface-variant">구매사가 상담할 PG사를 처음 고를 때는 등급과 무관하게 영세 판가를 “영세 기준 수수료”로 강조해요. 거절·철회 뒤 다음 PG사를 고를 때는 구매사의 현재 등급 판가를 안내해요. 안내할 요율을 비우면 수수료는 견적에서 안내한다고 표시해요.</p>
     <button type="submit" className={primaryButtonClass}>{groupId ? '접수 기준과 추천 PG 저장' : '기본 추천 PG 저장'}</button>
   </form>;
