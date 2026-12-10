@@ -28,10 +28,10 @@ export const RISK_LABELS: Record<MatchingPolicy['risk'], string> = {
 export const inputClass = 'w-full rounded border border-outline-variant bg-surface px-3 py-2 text-body-small text-on-surface';
 export const primaryButtonClass = 'rounded bg-primary px-4 py-2 text-label-small text-on-primary hover:bg-primary/90';
 
-/** 리디렉트 뒤의 저장·오류 안내. `savedMessage` 는 화면마다 다른 성공 문구다. */
-export function Notices({ error, saved, savedMessage = '저장했어요.' }: { error?: string; saved?: string; savedMessage?: string }) {
+/** 리디렉트 뒤의 저장·오류 안내. `savedMessage` 는 화면마다 다른 성공 문구이고, `errors` 는 그 화면의 오류 문구로 기본 문구보다 먼저 찾는다. */
+export function Notices({ error, saved, savedMessage = '저장했어요.', errors }: { error?: string; saved?: string; savedMessage?: string; errors?: Record<string, string> }) {
   return <>
-    {error && <p role="alert" className="rounded border border-error px-4 py-3 text-body-small text-error">{ERRORS[error] ?? '저장하지 못했어요. 다시 시도해주세요.'}</p>}
+    {error && <p role="alert" className="rounded border border-error px-4 py-3 text-body-small text-error">{errors?.[error] ?? ERRORS[error] ?? '저장하지 못했어요. 다시 시도해주세요.'}</p>}
     {saved && !error && <p role="status" className="rounded border border-outline-variant px-4 py-3 text-body-small text-on-surface">{savedMessage}</p>}
   </>;
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.2.0] - 2026-12-11
+
+### Added
+
+- 업종 관리에 `토스 상품 분류` 화면(`/pg-recommendations/toss-categories`)을 더했어요. 토스페이먼츠 가입 화면의 상품 분류를 바탕으로 이름·묶음·검색어·설명·안내문과 취급·형태·무선·환금성 구분 값을 고치고, 분류를 더하거나 지워요. 분류마다 토스에서 받은 원본을 옆에 두고 비교하며, 목록은 고친 분류·원본 그대로인 분류·여기서 더한 분류로 걸러요. 바꾼 내용은 감사 로그에 남아요. 아직 구매사 화면·PG 추천·판매 상품에는 쓰이지 않아요. 메인 앱의 `toss_product_categories` DDL을 먼저 적용해야 해요(`docs/DEPLOY.md`).
+
 ## [0.11.1.0] - 2026-12-08
 
 ### Added

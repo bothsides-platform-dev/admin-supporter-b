@@ -87,6 +87,8 @@ describe('업종 관리 목록', () => {
     expect(html).toContain('다라페이 → 가나페이');
     expect(html).toContain('추천 PG 없음');
     expect(html).toContain('href="/pg-recommendations/products"');
+    // 토스 상품 분류는 링크만 둔다 — 이 화면은 그 테이블을 읽지 않는다(DDL 적용 전에도 열린다).
+    expect(html).toContain('href="/pg-recommendations/toss-categories"');
     // 3개 중 연결 없는 상품 1개.
     expect(html.replace(/<[^>]+>/g, '')).toContain('판매 상품 3개 중 1개는 연결된 업종이 없어');
   });

@@ -29,6 +29,7 @@ export * from './admin-users';
 export * from './admin-passkeys';
 export * from './admin-followups';
 export * from './pg-recommendations';
+export * from './toss-product-categories';
 export * from './pg-matching';
 export * from './chat-conversations';
 export * from './chat-messages';
