@@ -14,12 +14,16 @@ const NEW_GROUP = '__new__';
 
 export const TOSS_CATEGORY_ERRORS: Record<string, string> = {
   INVALID_INPUT: '입력한 내용을 확인해주세요. 이름(60자)·새 묶음 코드(영문 대문자로 시작하는 2~16자)·검색어(40개, 각 40자)·설명과 안내문(500자)·표시 순서를 다시 봐주세요.',
-  CATEGORY_NOT_FOUND: '해당 분류를 찾을 수 없어요. 새로고침해주세요.',
+  CATEGORY_NOT_FOUND: '해당 분류를 찾을 수 없어요. 다른 사람이 먼저 지웠을 수 있으니 목록에서 다시 확인해주세요.',
   GROUP_NOT_FOUND: '고른 묶음을 찾을 수 없어요. 새로고침 후 다시 골라주세요.',
   DUPLICATE_GROUP_CODE: '같은 코드의 묶음이 이미 있어요. 목록에서 그 묶음을 고르거나 다른 코드를 적어주세요.',
   INVALID_CHOICE: '고른 구분 값이 목록에 없어요. 새로고침 후 다시 골라주세요.',
   DUPLICATE_CATEGORY_CODE: '같은 순간에 같은 묶음에 분류가 추가됐어요. 다시 저장하면 다음 번호를 받아요.',
 };
+
+/** 오류를 보여줄 화면. 수정 중인 분류가 사라졌으면 그 화면은 404라 목록으로 보낸다. */
+export const errorPath = (id: string | undefined, error: string) =>
+  id && error !== 'CATEGORY_NOT_FOUND' ? `${TOSS_CATEGORIES_PATH}/${id}` : TOSS_CATEGORIES_PATH;
 
 /** 추가는 목록에서, 수정은 그 분류의 화면에서 한다. 저장하면 그 분류의 화면으로 간다(오류는 폼이 있던 화면으로). */
 async function save(form: FormData) {
@@ -43,8 +47,7 @@ async function save(form: FormData) {
     liquidityCode: choice('liquidityCode'),
     sortOrder: Number(form.get('sortOrder')),
   });
-  const back = existingId ? `${TOSS_CATEGORIES_PATH}/${existingId}` : TOSS_CATEGORIES_PATH;
-  if (!result.ok) redirect(`${back}?error=${encodeURIComponent(result.error)}`);
+  if (!result.ok) redirect(`${errorPath(existingId, result.error)}?error=${encodeURIComponent(result.error)}`);
   redirect(`${TOSS_CATEGORIES_PATH}/${result.id}?saved=1${existingId ? '' : '&created=1'}`);
 }
 

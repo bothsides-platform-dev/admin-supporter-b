@@ -5,12 +5,19 @@ const mocks = vi.hoisted(() => ({
   requireAdminSession: vi.fn(),
   list: vi.fn(),
   actionDb: vi.fn(),
+  save: vi.fn(),
+  remove: vi.fn(),
+}));
+// redirect 는 이동할 주소를 담아 던진다 — 서버 함수가 어디로 보내는지 그대로 읽는다.
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
+  notFound: () => { throw new Error('NOT_FOUND'); },
 }));
 vi.mock('@/lib/auth/admin-session', () => ({ requireAdminSession: mocks.requireAdminSession }));
 vi.mock('@/lib/server/queries/admin/tossProductCategories', () => ({ listTossProductCategories: mocks.list }));
 vi.mock('@/lib/server/actions/auth/_shared', () => ({ actionDb: mocks.actionDb }));
 vi.mock('@/lib/server/actions/admin/tossProductCategories', () => ({
-  saveTossProductCategoryAction: vi.fn(), deleteTossProductCategoryAction: vi.fn(),
+  saveTossProductCategoryAction: mocks.save, deleteTossProductCategoryAction: mocks.remove,
 }));
 // _forms 가 가져오는 업종 관리 액션 — 이 화면은 쓰지 않는다.
 vi.mock('@/lib/server/actions/admin/pgRecommendationGroups', () => ({ savePgRecommendationGroupAction: vi.fn() }));
@@ -18,6 +25,10 @@ vi.mock('@/lib/server/actions/admin/pgMatchingPolicy', () => ({ savePgMatchingPo
 
 import TossCategoryPage from '../toss-categories/page';
 import TossCategoryDetailPage from '../toss-categories/[id]/page';
+import { TossCategoryForm } from '../toss-categories/_forms';
+import { tossCategoryOptions } from '@/lib/toss-product-categories';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { ConfirmButton } from '@/components/ConfirmButton';
 import type { TossProductCategoryRow } from '@/lib/toss-product-categories';
 
 // 모두 지어낸 값이다 — 토스 분류 값이 아니다.
@@ -134,13 +145,85 @@ describe('토스 상품 분류 수정 화면', () => {
   });
 
   it('없는 분류와 잘못된 ID는 404로 끝내고, 잘못된 ID로는 읽지 않는다', async () => {
-    await expect(renderDetail('10000000-0000-4000-8000-00000000ffff')).rejects.toThrow();
-    await expect(renderDetail('not-a-uuid')).rejects.toThrow();
+    await expect(renderDetail('10000000-0000-4000-8000-00000000ffff')).rejects.toThrow('NOT_FOUND');
+    await expect(renderDetail('not-a-uuid')).rejects.toThrow('NOT_FOUND');
     expect(mocks.list).toHaveBeenCalledTimes(1);
   });
 
   it('테이블이 없으면 목록 화면으로 보낸다', async () => {
     mocks.list.mockResolvedValue({ status: 'missing' });
-    await expect(renderDetail(base.id)).rejects.toThrow();
+    await expect(renderDetail(base.id)).rejects.toThrow('REDIRECT /pg-recommendations/toss-categories');
+  });
+});
+
+describe('분류 저장·삭제 뒤 이동', () => {
+  const HERE = '/pg-recommendations/toss-categories';
+  const options = () => tossCategoryOptions([base, edited, added]);
+  const actionOf = (element: ReactElement) => (element.props as { action: (form: FormData) => Promise<void> }).action;
+  const formData = (fields: Record<string, string>) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    return form;
+  };
+  const filled = { originName: ' 새 물건 ', groupCode: 'GRPA', keywords: '하나, , 둘 ', description: '', disclaimer: '', cautionCode: 'C_OK', shapeCode: '', wirelessCode: '', liquidityCode: '', sortOrder: '7' };
+
+  it('추가하면 폼 값을 그대로 넘기고 새 분류의 화면에서 코드를 알린다', async () => {
+    mocks.save.mockResolvedValue({ ok: true, id: added.id, code: 'GRPA-004' });
+    const save = actionOf(TossCategoryForm({ options: options(), nextOrder: 4 }));
+    await expect(save(formData(filled))).rejects.toThrow(`REDIRECT ${HERE}/${added.id}?saved=1&created=1`);
+    expect(mocks.save).toHaveBeenCalledWith(undefined, {
+      id: undefined, originName: ' 새 물건 ', groupCode: 'GRPA', keywords: ['하나', '둘'], description: '', disclaimer: '',
+      cautionCode: 'C_OK', shapeCode: null, wirelessCode: null, liquidityCode: null, sortOrder: 7,
+    });
+  });
+
+  it('새 묶음을 고르면 적은 코드와 이름을 넘긴다', async () => {
+    mocks.save.mockResolvedValue({ ok: true, id: added.id, code: 'NEWG-001' });
+    const save = actionOf(TossCategoryForm({ options: options(), nextOrder: 4 }));
+    await expect(save(formData({ ...filled, groupCode: '__new__', newGroupCode: 'newg', newGroupName: '새 묶음' }))).rejects.toThrow('REDIRECT');
+    expect(mocks.save.mock.calls[0][1]).toMatchObject({ groupCode: 'newg', newGroupName: '새 묶음' });
+  });
+
+  it('고른 묶음이 있으면 새 묶음 칸에 적힌 값은 넘기지 않는다', async () => {
+    mocks.save.mockResolvedValue({ ok: true, id: added.id, code: 'GRPA-004' });
+    const save = actionOf(TossCategoryForm({ options: options(), nextOrder: 4 }));
+    await expect(save(formData({ ...filled, newGroupCode: 'NEWG', newGroupName: '남은 값' }))).rejects.toThrow('REDIRECT');
+    expect(mocks.save.mock.calls[0][1]).not.toHaveProperty('newGroupName');
+    expect(mocks.save.mock.calls[0][1]).toMatchObject({ groupCode: 'GRPA' });
+  });
+
+  it('고치면 그 분류의 화면으로, 오류는 폼이 있던 화면으로 돌아간다', async () => {
+    const save = actionOf(TossCategoryForm({ row: edited, options: options(), nextOrder: 4 }));
+    mocks.save.mockResolvedValue({ ok: true, id: edited.id, code: edited.code });
+    await expect(save(formData({ ...filled, id: edited.id }))).rejects.toThrow(`REDIRECT ${HERE}/${edited.id}?saved=1`);
+    expect(mocks.save.mock.calls[0][1]).toMatchObject({ id: edited.id });
+    mocks.save.mockResolvedValue({ ok: false, error: 'INVALID_CHOICE' });
+    await expect(save(formData({ ...filled, id: edited.id }))).rejects.toThrow(`REDIRECT ${HERE}/${edited.id}?error=INVALID_CHOICE`);
+    const create = actionOf(TossCategoryForm({ options: options(), nextOrder: 4 }));
+    await expect(create(formData(filled))).rejects.toThrow(`REDIRECT ${HERE}?error=INVALID_CHOICE`);
+  });
+
+  it('고치는 사이 분류가 지워졌으면 404 화면 대신 목록에서 알린다', async () => {
+    mocks.save.mockResolvedValue({ ok: false, error: 'CATEGORY_NOT_FOUND' });
+    const save = actionOf(TossCategoryForm({ row: edited, options: options(), nextOrder: 4 }));
+    await expect(save(formData({ ...filled, id: edited.id }))).rejects.toThrow(`REDIRECT ${HERE}?error=CATEGORY_NOT_FOUND`);
+  });
+
+  it('지우면 목록에서 알리고, 이미 지워졌어도 목록으로, 다른 오류는 그 분류의 화면으로 보낸다', async () => {
+    const findRemove = (node: ReactNode): (() => Promise<void>) | undefined => {
+      if (Array.isArray(node)) { for (const child of node) { const found = findRemove(child); if (found) return found; } return undefined; }
+      if (!isValidElement(node)) return undefined;
+      const props = node.props as { action?: () => Promise<void>; children?: ReactNode };
+      if (node.type === ConfirmButton) return props.action;
+      return findRemove(props.children);
+    };
+    const remove = findRemove(await TossCategoryDetailPage({ params: Promise.resolve({ id: edited.id }), searchParams: Promise.resolve({}) }))!;
+    mocks.remove.mockResolvedValue({ ok: true });
+    await expect(remove()).rejects.toThrow(`REDIRECT ${HERE}?saved=1&deleted=1`);
+    expect(mocks.remove).toHaveBeenCalledWith(undefined, edited.id);
+    mocks.remove.mockResolvedValue({ ok: false, error: 'CATEGORY_NOT_FOUND' });
+    await expect(remove()).rejects.toThrow(`REDIRECT ${HERE}?error=CATEGORY_NOT_FOUND`);
+    mocks.remove.mockResolvedValue({ ok: false, error: 'INVALID_INPUT' });
+    await expect(remove()).rejects.toThrow(`REDIRECT ${HERE}/${edited.id}?error=INVALID_INPUT`);
   });
 });

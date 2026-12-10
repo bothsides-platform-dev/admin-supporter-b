@@ -10,7 +10,7 @@ import { deleteTossProductCategoryAction } from '@/lib/server/actions/admin/toss
 import { listTossProductCategories } from '@/lib/server/queries/admin/tossProductCategories';
 import { changedFromToss, tossCategoryOptions } from '@/lib/toss-product-categories';
 import { Notices } from '../../_forms';
-import { TOSS_CATEGORIES_PATH, TOSS_CATEGORY_ERRORS, TossCategoryForm, TossOriginalPanel } from '../_forms';
+import { TOSS_CATEGORIES_PATH, TOSS_CATEGORY_ERRORS, TossCategoryForm, TossOriginalPanel, errorPath } from '../_forms';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // 묶음·구분 값 선택지가 테이블 전체에서 나오므로 한 행이 아니라 목록을 읽는다. generateMetadata 와 본문이 한 번만 읽도록 요청 단위로 캐시한다.
@@ -46,7 +46,7 @@ export default async function TossCategoryDetailPage({
   async function remove() {
     'use server';
     const result = await deleteTossProductCategoryAction(actionDb(), id);
-    if (!result.ok) redirect(`${TOSS_CATEGORIES_PATH}/${id}?error=${encodeURIComponent(result.error)}`);
+    if (!result.ok) redirect(`${errorPath(id, result.error)}?error=${encodeURIComponent(result.error)}`);
     redirect(`${TOSS_CATEGORIES_PATH}?saved=1&deleted=1`);
   }
 
