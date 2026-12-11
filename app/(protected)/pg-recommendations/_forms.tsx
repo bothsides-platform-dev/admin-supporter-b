@@ -16,6 +16,8 @@ const ERRORS: Record<string, string> = {
   DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
   PRODUCT_NOT_FOUND: '해당 상품을 찾을 수 없어요. 새로고침해주세요.',
   DUPLICATE_PRODUCT_NAME: '같은 이름의 상품이 이미 있어요. 띄어쓰기·문장부호·대소문자만 다른 이름도 같은 상품으로 봐요.',
+  CATEGORIES_CHANGED: '순서를 정하는 사이 분류가 바뀌었어요. 새로고침한 뒤 다시 정해주세요.',
+  CATEGORY_ORDER_TABLE_MISSING: '분류 순서를 담을 테이블이 아직 없어 저장하지 못했어요. 메인 앱의 DDL을 먼저 적용해주세요.',
 };
 
 export const RISK_LABELS: Record<MatchingPolicy['risk'], string> = {

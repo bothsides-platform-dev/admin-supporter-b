@@ -40,3 +40,12 @@ export const pgRecommendationProducts = pgTable(
   },
   (table) => [index('pg_recommendation_products_group_idx').on(table.groupId)],
 );
+
+// 관리자 콘솔이 정한 판매 상품 분류의 순서. 분류는 pg_recommendation_products.category 의 글자 그대로이고 이 테이블은 순서만 담는다.
+// 저장하지 않은 분류는 저장한 분류 뒤에 상품 표시 순서에서 처음 나오는 순서로 놓인다.
+// 테이블 소유권은 구매사 저장소(bidit)에 있다 — scripts/migrations/20261211-product-category-order.sql 과 같은 모양을 유지한다.
+export const pgRecommendationProductCategoryOrder = pgTable('pg_recommendation_product_category_order', {
+  category: text('category').primaryKey(),
+  sortOrder: integer('sort_order').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`now()`),
+});

@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { pgRecommendationGroups, pgRecommendationMembers, pgRecommendationProducts, workspaces } from '@/lib/db/schema';
+import { pgRecommendationGroups, pgRecommendationMembers, pgRecommendationProductCategoryOrder, pgRecommendationProducts, workspaces } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,4 +68,24 @@ export async function listPgRecommendationProducts(db: DB = actionDb()): Promise
     sortOrder: pgRecommendationProducts.sortOrder,
   }).from(pgRecommendationProducts)
     .orderBy(asc(pgRecommendationProducts.sortOrder), asc(pgRecommendationProducts.name));
+}
+
+// drizzle 은 쿼리 오류를 감싸므로 Postgres 코드는 cause 에도 본다. 42P01 = 테이블 없음.
+const isUndefinedTable = (error: unknown) =>
+  (error as { code?: unknown } | null)?.code === '42P01' || (error as { cause?: { code?: unknown } } | null)?.cause?.code === '42P01';
+
+/** 테이블은 메인 앱이 만든다. DDL 적용 전에 이 콘솔이 먼저 배포되면 `missing` 으로 안내한다. */
+export type PgRecommendationProductCategoryOrderList = { status: 'ready'; categories: string[] } | { status: 'missing' };
+
+/** 관리자가 정한 판매 상품 분류 순서 — 저장한 순서, 분류 이름 순. */
+export async function listPgRecommendationProductCategoryOrder(db: DB = actionDb()): Promise<PgRecommendationProductCategoryOrderList> {
+  try {
+    const rows: { category: string }[] = await db.select({ category: pgRecommendationProductCategoryOrder.category })
+      .from(pgRecommendationProductCategoryOrder)
+      .orderBy(asc(pgRecommendationProductCategoryOrder.sortOrder), asc(pgRecommendationProductCategoryOrder.category));
+    return { status: 'ready', categories: rows.map(row => row.category) };
+  } catch (error) {
+    if (isUndefinedTable(error)) return { status: 'missing' };
+    throw error;
+  }
 }

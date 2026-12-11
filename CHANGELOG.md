@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.4.0] - 2026-12-11
+
+### Added
+
+- 상품 관리에 `분류 순서`를 더했어요. 구매사 견적 작성의 ‘분류로 찾아요’에 보이는 분류를 위로·아래로 옮겨 순서를 정하고 저장해요. 같은 분류 안의 상품은 상품마다 정한 표시 순서를 따르고, 저장한 뒤에 새로 생긴 분류는 다시 저장하기 전까지 맨 뒤에 보여요. 상품 관리의 상품 목록과 분류 필터도 같은 순서로 보여요. 바꾼 순서는 감사 로그에 남아요. 메인 앱(bidit)의 `pg_recommendation_product_category_order` DDL을 먼저 적용해야 저장할 수 있어요(`docs/DEPLOY.md`).
+
 ## [0.11.3.0] - 2026-12-11
 
 ### Changed

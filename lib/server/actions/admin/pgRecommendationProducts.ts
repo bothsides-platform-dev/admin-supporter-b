@@ -1,10 +1,10 @@
 'use server';
 
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { adminAuditLogs, pgRecommendationGroups, pgRecommendationProducts } from '@/lib/db/schema';
+import { adminAuditLogs, pgRecommendationGroups, pgRecommendationProductCategoryOrder, pgRecommendationProducts } from '@/lib/db/schema';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 
 // 구매사 앱(bidit)과 맞춘 계약:
@@ -144,4 +144,51 @@ export async function setPgRecommendationGroupProductsAction(db: DB, input: z.in
   });
   if (result.ok) revalidate();
   return result;
+}
+
+// 이름을 다듬지 않는다 — 저장된 분류와 글자 그대로 비교해야 하므로 trim·정규화 변환이 없다.
+const CategoryOrderInput = z.object({
+  categories: z.array(z.string().min(1).max(100)).min(1).max(200),
+}).strict();
+
+const isUndefinedTable = (error: unknown) =>
+  (error as { code?: unknown } | null)?.code === '42P01' || (error as { cause?: { code?: unknown } } | null)?.cause?.code === '42P01';
+
+/**
+ * 판매 상품 분류의 순서를 통째로 저장한다. 보낸 분류가 지금 상품이 쓰는 분류와 글자까지 같아야 한다.
+ * 테이블은 메인 앱이 만든다 — 아직 없으면 CATEGORY_ORDER_TABLE_MISSING.
+ */
+export async function savePgRecommendationProductCategoryOrderAction(db: DB, input: z.input<typeof CategoryOrderInput>): Promise<Result> {
+  const session = await requireAdminPermission('recommendation.edit');
+  const parsed = CategoryOrderInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: 'INVALID_INPUT' };
+  const submitted = parsed.data.categories;
+  if (new Set(submitted).size !== submitted.length) return { ok: false, error: 'INVALID_INPUT' };
+  try {
+    const result: Result = await db.transaction(async (tx: DB) => {
+      // 동시에 저장하는 두 관리자를 한 줄로 세운다.
+      await tx.execute(sql`LOCK TABLE pg_recommendation_product_category_order IN SHARE ROW EXCLUSIVE MODE`);
+      const rows: { category: string }[] = await tx.selectDistinct({ category: pgRecommendationProducts.category }).from(pgRecommendationProducts);
+      const current = new Set(rows.map(row => row.category));
+      if (current.size !== submitted.length || submitted.some(category => !current.has(category))) return { ok: false, error: 'CATEGORIES_CHANGED' };
+      const before: { category: string }[] = await tx.select({ category: pgRecommendationProductCategoryOrder.category })
+        .from(pgRecommendationProductCategoryOrder)
+        .orderBy(asc(pgRecommendationProductCategoryOrder.sortOrder), asc(pgRecommendationProductCategoryOrder.category));
+      await tx.delete(pgRecommendationProductCategoryOrder);
+      await tx.insert(pgRecommendationProductCategoryOrder).values(submitted.map((category, sortOrder) => ({ category, sortOrder })));
+      await tx.insert(adminAuditLogs).values({
+        actor: session.adminId,
+        action: 'pg_recommendation.product_category_order_save',
+        entityType: 'pg_recommendation_product_category_order',
+        entityId: '00000000-0000-4000-8000-000000000000',
+        payloadJson: { before: { categories: before.map(row => row.category) }, after: { categories: submitted } },
+      });
+      return { ok: true };
+    });
+    if (result.ok) revalidate();
+    return result;
+  } catch (error) {
+    if (isUndefinedTable(error)) return { ok: false, error: 'CATEGORY_ORDER_TABLE_MISSING' };
+    throw error;
+  }
 }
