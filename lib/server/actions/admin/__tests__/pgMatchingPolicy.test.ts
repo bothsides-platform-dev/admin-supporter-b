@@ -9,7 +9,7 @@ let client: PGlite;
 const groupId = '10000000-0000-4000-8000-000000000001';
 const pg = '20000000-0000-4000-8000-000000000001';
 const buyer = '20000000-0000-4000-8000-000000000002';
-const candidate = { pgWorkspaceId: pg, reason: '온라인 판매 검토', feesByTier: { sole: 0, sme1: 1.2, sme2: 1.5, sme3: 2, general: 100 }, feeNote: '부가세 별도' };
+const candidate = { annualFeeWon: 0, pgWorkspaceId: pg, reason: '온라인 판매 검토', feesByTier: { sole: 0, sme1: 1.2, sme2: 1.5, sme3: 2, general: 100 }, feeNote: '부가세 별도' };
 beforeEach(async () => {
   auth.denied = false;
   client = new PGlite();
@@ -31,7 +31,7 @@ it('관리자 분류와 PG 순서·요율 조건을 저장하고 감사 기록�
   expect((await client.query('SELECT action FROM admin_audit_logs')).rows).toEqual([{ action: 'pg_matching.policy_save' }]);
 });
 it('잘못된 요율·구매사 후보·중복 PG는 저장하지 않는다', async () => {
-  for (const candidates of [[{ ...candidate, feesByTier: { ...candidate.feesByTier, sole: -1 } }], [{ ...candidate, pgWorkspaceId: buyer }], [candidate, candidate]]) {
+  for (const candidates of [[{ ...candidate, annualFeeWon: -1 }], [{ ...candidate, annualFeeWon: 1.5 }], [{ ...candidate, feesByTier: { ...candidate.feesByTier, sole: -1 } }], [{ ...candidate, pgWorkspaceId: buyer }], [candidate, candidate]]) {
     expect((await savePgMatchingPolicyAction(drizzle(client), { groupId, policy: { risk: 'white', candidates } })).ok).toBe(false);
   }
   expect((await client.query('SELECT * FROM pg_matching_policies')).rows).toEqual([]);
