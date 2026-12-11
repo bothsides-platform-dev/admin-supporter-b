@@ -10,7 +10,7 @@ import type { listSellers } from '@/lib/server/queries/admin/sellers';
 // 업종 관리의 세 화면(목록·업종 상세·상품 관리)이 함께 쓰는 안내와 폼.
 
 const ERRORS: Record<string, string> = {
-  INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·등급별 요율과 적용 조건을 다시 봐주세요.',
+  INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·연회비·등급별 요율과 적용 조건을 다시 봐주세요.',
   PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
   GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
   DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
@@ -75,12 +75,16 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
   async function savePolicy(form: FormData) {
     'use server';
     const selected = form.getAll('candidate').map(String);
-    const candidates = selected.map(id => ({
-      pgWorkspaceId: id,
-      ...parseMatchingTextForm(form, id),
-      feesByTier: parseMatchingFeesForm(form, id),
-      feeNote: String(form.get(`${id}:note`) ?? ''),
-    })).sort((a, b) => Number(form.get(`${a.pgWorkspaceId}:order`)) - Number(form.get(`${b.pgWorkspaceId}:order`)));
+    const candidates = selected.map(id => {
+      const annualFeeWon = String(form.get(`${id}:annualFeeWon`) ?? '').trim();
+      return {
+        pgWorkspaceId: id,
+        ...parseMatchingTextForm(form, id),
+        ...(annualFeeWon === '' ? {} : { annualFeeWon: Number(annualFeeWon) }),
+        feesByTier: parseMatchingFeesForm(form, id),
+        feeNote: String(form.get(`${id}:note`) ?? ''),
+      };
+    }).sort((a, b) => Number(form.get(`${a.pgWorkspaceId}:order`)) - Number(form.get(`${b.pgWorkspaceId}:order`)));
     const result = groupId
       ? await savePgMatchingPolicyAction(actionDb(), { groupId, policy: { risk: String(form.get('risk')) as MatchingPolicy['risk'], candidates } })
       : await savePgMatchingDefaultsAction(actionDb(), { risk: 'gray', candidates });
@@ -116,6 +120,12 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
             <label className="text-body-small sm:col-span-2">한 줄 요약<input className={inputClass} maxLength={300} placeholder="추천하는 이유를 한 문장으로 적어 주세요." name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
             <label className="text-body-small sm:col-span-2">상세 설명 (선택)<textarea className={inputClass} rows={4} maxLength={500} placeholder="요약을 뒷받침하는 근거를 적어 주세요." name={`${seller.id}:detail`} defaultValue={candidate?.detail ?? ''} /></label>
             {MERCHANT_TIERS.map(tier => <label key={tier} className="text-body-small">{MERCHANT_TIER_LABELS[tier]} 판가 수수료 (%)<input className={`${inputClass} md-numeric`} type="number" step="any" min={0} max={100} name={`${seller.id}:${tier}`} defaultValue={candidate?.feesByTier[tier] ?? ''} /></label>)}
+            <div>
+              <label className="text-body-small">연회비 (원)
+                <input className={`${inputClass} md-numeric`} type="number" min={0} step={1} name={`${seller.id}:annualFeeWon`} defaultValue={candidate?.annualFeeWon ?? ''} aria-describedby={`${seller.id}-annual-fee-help`} />
+              </label>
+              <p id={`${seller.id}-annual-fee-help`} className="mt-1 text-label-small text-on-surface-variant">0원을 입력하면 ‘면제’, 비워 두면 ‘개별 안내’로 표시해요.</p>
+            </div>
             <label className="text-body-small sm:col-span-2">요율 적용 조건 (요율 입력 시 필수)<input className={inputClass} maxLength={300} placeholder="부가세, 결제수단, 심사 조건 등" name={`${seller.id}:note`} defaultValue={candidate?.feeNote ?? ''} /></label>
           </div>
         </details>;
