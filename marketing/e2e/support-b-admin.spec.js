@@ -21,9 +21,10 @@ test('관리자 메뉴 경로에서 원고를 저장하고 다시 열 수 있다
       tokens: ':root { --md-sys-color-surface: #fbfbfc; --shell-subnav: 200px; } .dark { --md-sys-color-surface: #0f1011; }',
       font: join(dir, 'console.woff2'),
       load: () => Response.json({ role: '운영자', account: 'editor@example.test', groups: [
-        { label: '운영 현황', items: [{ href: '/', label: '대시보드' }, { href: '/marketing/', label: '마케팅툴' }] },
-        { label: '심사 업무', items: [{ href: '/review', label: '입점 심사', count: 3 }] },
-      ] }),
+        { id: 'home', label: '홈', items: [{ href: '/', label: '대시보드' }, { href: '/marketing/', label: '마케팅툴' }] },
+        { id: 'queues', label: '처리 대기', items: [{ href: '/review', label: '입점 심사', count: 3 }] },
+        { id: 'system', collapsedByDefault: true, label: '시스템', items: [{ href: '/audit-log', label: '감사 로그' }] },
+      ], accountItems: [{ href: '/passkeys', label: '내 패스키' }] }),
     },
   });
   let signOut;
@@ -48,6 +49,21 @@ test('관리자 메뉴 경로에서 원고를 저장하고 다시 열 수 있다
     await expect(menu.getByRole('link', { name: '마케팅툴' })).toHaveAttribute('aria-current', 'page');
     await expect(menu.getByRole('link', { name: '입점 심사' })).toHaveAttribute('href', '/review');
     await expect(menu.getByLabel('대기 3건')).toHaveText('3');
+    // Groups fold: the console's default closes 시스템, and the current page keeps 홈 open.
+    const group = name => menu.getByRole('button', { name });
+    await expect(group('시스템')).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu.getByRole('link', { name: '감사 로그' })).toBeHidden();
+    await expect(group('홈')).toHaveAttribute('aria-expanded', 'true');
+    await group('처리 대기').click();
+    await expect(group('처리 대기')).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu.getByRole('link', { name: '입점 심사' })).toBeHidden();
+    await expect(menu.getByLabel('접힌 메뉴에 처리할 건 3개')).toHaveText('3');
+    expect((await context.cookies(url)).find(c => c.name === 'admin-nav-collapsed')?.value).toBe('system.queues');
+    await page.reload();
+    await expect(menu.getByRole('link', { name: '입점 심사' })).toBeHidden();
+    await group('처리 대기').click();
+    await expect(menu.getByRole('link', { name: '입점 심사' })).toBeVisible();
+    await expect(page.locator('.admin-personal').getByRole('link', { name: '내 패스키' })).toHaveAttribute('href', '/passkeys');
     await expect(page.getByRole('link', { name: '서포트비 어드민' })).toHaveAttribute('href', '/');
     const workspaceMenu = page.getByRole('navigation', { name: '워크스페이스 메뉴' });
     await expect(workspaceMenu.getByRole('link', { name: '내 계정' })).toBeVisible();

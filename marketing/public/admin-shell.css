@@ -129,7 +129,49 @@ textarea {
   line-height: 1.45;
   letter-spacing: 0.01em;
 }
+/* A foldable group's heading: the same type as the plain heading, with a chevron before the label. */
+.admin-group > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 20px 4px 8px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  text-align: left;
+}
+.admin-group > button:hover {
+  color: var(--ink);
+}
+.admin-group > button:active {
+  scale: none;
+}
+.admin-group > button svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.admin-group > button[aria-expanded='false'] svg {
+  rotate: -90deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .admin-group > button svg {
+    transition: rotate 0.15s;
+  }
+}
+.admin-group > button .admin-count {
+  margin-left: auto;
+}
 .admin-group a,
+.admin-personal a,
 .nav-group a {
   display: flex;
   align-items: center;
@@ -145,10 +187,22 @@ textarea {
   text-decoration: none;
 }
 .admin-group a:hover,
+.admin-personal a:hover,
 .nav-group a:hover,
 .admin-foot button:hover:not(:disabled) {
   background: var(--md-sys-color-surface-container-highest);
   color: var(--muted);
+}
+.admin-group [hidden] {
+  display: none;
+}
+.admin-personal {
+  margin-bottom: 4px;
+}
+.admin-personal a {
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .admin-group a[aria-current='page'],
 .nav-group a[aria-current='page'] {

@@ -71,15 +71,19 @@ export async function adminShell(load, req) {
       throw new Error();
     }
     const shell = await response.json();
+    // A menu entry only ever leads to a page of this console.
+    const links = items => items.slice(0, 40).filter(item => /^\/(?!\/)/.test(text(item.href, 200)) && text(item.label, 40));
     return {
       role: text(shell.role, 40),
       account: text(shell.account, 254),
       groups: shell.groups.slice(0, 12).map(group => ({
+        // The key the collapsed-group cookie remembers; a group without one stays open.
+        ...(/^[a-z]{1,20}$/.test(text(group.id, 20)) && { id: group.id, collapsedByDefault: group.collapsedByDefault === true }),
         label: text(group.label, 40),
-        // A menu entry only ever leads to a page of this console.
-        items: group.items.slice(0, 40).filter(item => /^\/(?!\/)/.test(text(item.href, 200)) && text(item.label, 40))
+        items: links(group.items)
           .map(item => ({ href: item.href, label: item.label, count: Number.isInteger(item.count) && item.count > 0 ? item.count : 0 })),
       })),
+      accountItems: links(Array.isArray(shell.accountItems) ? shell.accountItems : []).map(item => ({ href: item.href, label: item.label })),
     };
   } catch {
     fail(503, '관리자 메뉴를 불러오지 못했습니다.');

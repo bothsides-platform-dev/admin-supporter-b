@@ -5,6 +5,7 @@ const pathRef = vi.hoisted(() => ({ value: '/name-change-requests' }));
 vi.mock('next/navigation', () => ({ usePathname: () => pathRef.value }));
 vi.mock('@/app/login/actions', () => ({ logoutAction: vi.fn() }));
 
+import { AdminNavGroup } from '../AdminNavGroup';
 import { AdminShell } from '../AdminShell';
 
 type ElementProps = Record<string, unknown> & { children?: ReactNode };
@@ -24,6 +25,14 @@ function text(node: ReactNode): string {
   if (Array.isArray(node)) return node.map(text).join('');
   if (!isValidElement(node)) return '';
   return text((node.props as ElementProps).children);
+}
+
+/** AdminShell 이 각 메뉴 그룹에 넘긴 props. 접힘 상태는 그룹 컴포넌트 안에서만 바뀐다. */
+function groups(node: ReactNode): ElementProps[] {
+  if (Array.isArray(node)) return node.flatMap(groups);
+  if (!isValidElement(node)) return [];
+  const props = node.props as ElementProps;
+  return [...(node.type === AdminNavGroup ? [props] : []), ...groups(props.children)];
 }
 
 describe('AdminShell', () => {
@@ -61,5 +70,31 @@ describe('AdminShell', () => {
       .find((props) => props.href === '/name-change-requests');
 
     expect(item?.['aria-current']).toBe('page');
+  });
+
+  it('접힌 그룹은 닫아서 그리되, 지금 보는 화면이 속한 그룹은 펼친다', () => {
+    pathRef.value = '/review/abc';
+    const open = Object.fromEntries(groups(AdminShell({ children: null, collapsed: ['queues', 'system'] }))
+      .map(props => [props.id, props.open]));
+
+    expect(open).toMatchObject({ home: true, queues: true, records: true, system: false });
+  });
+
+  it('접힌 그룹 머리글에 묶일 대기 건수를 그룹별로 합쳐 넘긴다', () => {
+    pathRef.value = '/';
+    const pending = Object.fromEntries(groups(AdminShell({ children: null, counts: { review: 3, nameChange: 1, pgMembers: 2 } }))
+      .map(props => [props.id, props.pending]));
+
+    expect(pending).toMatchObject({ home: 0, queues: 6, records: 0 });
+  });
+
+  it('내 패스키는 업무 메뉴 밖 계정 영역에 두고 현재 화면이면 표시한다', () => {
+    pathRef.value = '/passkeys';
+    const tree = AdminShell({ children: null });
+    const inGroups = groups(tree).flatMap(props => links(props.children)).map(props => props.href);
+    const passkeys = links(tree).find(props => props.href === '/passkeys');
+
+    expect(inGroups).not.toContain('/passkeys');
+    expect(passkeys?.['aria-current']).toBe('page');
   });
 });
