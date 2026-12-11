@@ -22,11 +22,16 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
       async load(cookie) {
         assert.doesNotMatch(cookie, /unrelated|(^|; )session=/);
         if (menuDown) return Response.redirect('http://localhost/login', 307);
-        return Response.json({ role: '운영자', account: 'first@example.test', secret: 'drop', groups: [{ label: '심사 업무', items: [
-          { href: '/review', label: '입점 심사', count: 4, permission: 'data.view' },
-          { href: 'https://other.example/phish', label: '외부' }, { href: '//other.example', label: '외부' },
-          { href: '/marketing/', label: '마케팅툴', count: -1 },
-        ] }] });
+        return Response.json({ role: '운영자', account: 'first@example.test', secret: 'drop', groups: [
+          { id: 'queues', collapsedByDefault: true, label: '처리 대기', items: [
+            { href: '/review', label: '입점 심사', count: 4, permission: 'data.view' },
+            { href: 'https://other.example/phish', label: '외부' }, { href: '//other.example', label: '외부' },
+            { href: '/marketing/', label: '마케팅툴', count: -1 },
+          ] },
+          { id: 'Not A Key', collapsedByDefault: 'yes', label: '홈', items: [{ href: '/', label: '대시보드' }] },
+        ], accountItems: [
+          { href: '/passkeys', label: '내 패스키', permission: 'data.view', count: 9 }, { href: '//other.example', label: '외부' },
+        ] });
       },
     },
     server, dataDir: dir, origin: 'http://127.0.0.1:0',
@@ -83,9 +88,14 @@ test('관리자 인증과 권한 회수가 공유 마케팅 워크스페이스�
   assert.equal(typeface.headers.get('content-type'), 'font/woff2');
   assert.equal(await typeface.text(), 'font-fixture');
   assert.deepEqual(await (await get('/marketing/api/admin-shell', first)).json(), {
-    role: '운영자', account: 'first@example.test', groups: [{ label: '심사 업무', items: [
-      { href: '/review', label: '입점 심사', count: 4 }, { href: '/marketing/', label: '마케팅툴', count: 0 },
-    ] }],
+    role: '운영자', account: 'first@example.test', groups: [
+      { id: 'queues', collapsedByDefault: true, label: '처리 대기', items: [
+        { href: '/review', label: '입점 심사', count: 4 }, { href: '/marketing/', label: '마케팅툴', count: 0 },
+      ] },
+      // A malformed key is dropped along with its default, so that group simply stays open.
+      { label: '홈', items: [{ href: '/', label: '대시보드', count: 0 }] },
+    ],
+    accountItems: [{ href: '/passkeys', label: '내 패스키' }],
   });
   assert.equal((await get('/marketing/api/admin-shell')).status, 401);
   menuDown = true;

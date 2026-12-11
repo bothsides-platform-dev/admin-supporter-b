@@ -30,5 +30,10 @@ describe('마케팅툴에 그릴 관리자 메뉴', () => {
     expect(items).toContainEqual({ href: '/marketing/', label: '마케팅툴', count: 0 });
     expect(items).toContainEqual({ href: '/review', label: '입점 심사', count: 3 });
     expect(items.map((item: { href: string }) => item.href)).not.toContain('/admins');
+    // 접힘 쿠키는 브라우저가 읽고, 처음 접어 둘 그룹은 콘솔이 정해 보낸다.
+    const folded = shell.groups.filter((group: { collapsedByDefault: boolean }) => group.collapsedByDefault)
+      .map((group: { id: string }) => group.id);
+    expect(folded).toEqual(['settings', 'system']);
+    expect(shell.accountItems).toEqual([{ href: '/passkeys', label: '내 패스키' }]);
   });
 });
