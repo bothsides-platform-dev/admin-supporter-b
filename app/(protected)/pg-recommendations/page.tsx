@@ -60,6 +60,7 @@ export default async function IndustryManagementPage({
     <div className="max-w-5xl space-y-6">
       <AdminPageHeader title="업종 관리" description="업종마다 접수 기준과 추천할 PG사, 그 업종에 속한 판매 상품을 정해요. 구매사가 판매 상품을 고르면 연결된 업종의 추천 PG를 안내해요. 확인된 입점 조건과 요율만 등록해주세요.">
         <Link href="/pg-recommendations/products" className="rounded border border-outline-variant px-4 py-2 text-label-small hover:bg-surface-container">상품 관리</Link>
+        <Link href="/pg-recommendations/toss-categories" className="rounded border border-outline-variant px-4 py-2 text-label-small hover:bg-surface-container">토스 상품 분류</Link>
       </AdminPageHeader>
 
       <Notices error={error} saved={saved} savedMessage={
