@@ -10,8 +10,8 @@ vi.mock('@/lib/auth/admin-session', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 
-import { deletePgRecommendationProductAction, savePgRecommendationProductAction, setPgRecommendationGroupProductsAction } from '../pgRecommendationProducts';
-import { listPgRecommendationProducts } from '@/lib/server/queries/admin/pgRecommendations';
+import { deletePgRecommendationProductAction, savePgRecommendationProductAction, savePgRecommendationProductCategoryOrderAction, setPgRecommendationGroupProductsAction } from '../pgRecommendationProducts';
+import { listPgRecommendationProductCategoryOrder, listPgRecommendationProducts } from '@/lib/server/queries/admin/pgRecommendations';
 
 let client: PGlite;
 let db: ReturnType<typeof drizzle>;
@@ -36,6 +36,9 @@ beforeEach(async () => {
       examples text NOT NULL DEFAULT '', keywords text[] NOT NULL DEFAULT '{}'::text[],
       group_id uuid REFERENCES pg_recommendation_groups(id) ON DELETE SET NULL, sort_order integer NOT NULL DEFAULT 0,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE pg_recommendation_product_category_order (
+      category text PRIMARY KEY NOT NULL, sort_order integer NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE TABLE admin_audit_logs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL,
@@ -131,5 +134,75 @@ describe('판매 상품 관리', () => {
     await expect(deletePgRecommendationProductAction(db, MISSING)).rejects.toThrow('UNAUTHENTICATED');
     await expect(setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [] })).rejects.toThrow('UNAUTHENTICATED');
     expect(await listPgRecommendationProducts(db)).toEqual([]);
+  });
+});
+
+describe('판매 상품 분류 순서', () => {
+  const seed = async () => {
+    for (const [name, category, sortOrder] of [['신선식품', '식품·음료', 0], ['도서', '도서·문구', 1], ['상품권', '상품권', 2], ['가공식품', '식품·음료', 3]] as const)
+      await savePgRecommendationProductAction(db, { ...input, name, category, groupId: null, sortOrder });
+  };
+  const orderRows = async () => (await client.query<{ category: string; sort_order: number }>('SELECT category, sort_order FROM pg_recommendation_product_category_order ORDER BY sort_order')).rows;
+  const orderAudits = async () => (await audits()).filter((row) => row.action === 'pg_recommendation.product_category_order_save');
+  const ENTITY = '00000000-0000-4000-8000-000000000000';
+
+  it('순서를 저장하고 이전·이후 순서를 감사에 남긴다', async () => {
+    await seed();
+    expect(await listPgRecommendationProductCategoryOrder(db)).toEqual({ status: 'ready', categories: [] });
+    mocks.revalidatePath.mockClear();
+    expect(await savePgRecommendationProductCategoryOrderAction(db, { categories: ['상품권', '식품·음료', '도서·문구'] })).toEqual({ ok: true });
+    expect(await orderRows()).toEqual([{ category: '상품권', sort_order: 0 }, { category: '식품·음료', sort_order: 1 }, { category: '도서·문구', sort_order: 2 }]);
+    expect(await listPgRecommendationProductCategoryOrder(db)).toEqual({ status: 'ready', categories: ['상품권', '식품·음료', '도서·문구'] });
+    expect((await orderAudits())).toEqual([{
+      action: 'pg_recommendation.product_category_order_save', entity_type: 'pg_recommendation_product_category_order',
+      payload_json: { before: { categories: [] }, after: { categories: ['상품권', '식품·음료', '도서·문구'] } },
+    }]);
+    expect((await client.query<{ entity_id: string }>(`SELECT entity_id FROM admin_audit_logs WHERE action = 'pg_recommendation.product_category_order_save'`)).rows[0].entity_id).toBe(ENTITY);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/pg-recommendations', 'layout');
+  });
+
+  it('다시 저장하면 행을 바꾸고 이전 순서를 before 로 남긴다', async () => {
+    await seed();
+    await savePgRecommendationProductCategoryOrderAction(db, { categories: ['상품권', '식품·음료', '도서·문구'] });
+    expect(await savePgRecommendationProductCategoryOrderAction(db, { categories: ['도서·문구', '상품권', '식품·음료'] })).toEqual({ ok: true });
+    expect((await orderRows()).map((row) => row.category)).toEqual(['도서·문구', '상품권', '식품·음료']);
+    expect((await orderAudits()).at(-1)?.payload_json).toEqual({
+      before: { categories: ['상품권', '식품·음료', '도서·문구'] }, after: { categories: ['도서·문구', '상품권', '식품·음료'] },
+    });
+  });
+
+  it.each([
+    ['분류가 빠지면', ['상품권', '식품·음료']],
+    ['모르는 분류가 끼면', ['상품권', '식품·음료', '도서·문구', '없는 분류']],
+    ['앞뒤 공백만 달라도(다듬지 않는다)', ['상품권', '식품·음료', ' 도서·문구']],
+  ])('%s CATEGORIES_CHANGED 이고 아무것도 쓰지 않는다', async (_label, categories) => {
+    await seed();
+    mocks.revalidatePath.mockClear();
+    expect(await savePgRecommendationProductCategoryOrderAction(db, { categories })).toEqual({ ok: false, error: 'CATEGORIES_CHANGED' });
+    expect(await orderRows()).toEqual([]);
+    expect(await orderAudits()).toEqual([]);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('같은 분류 이름이 두 번 오면 거부한다', async () => {
+    await seed();
+    expect(await savePgRecommendationProductCategoryOrderAction(db, { categories: ['상품권', '상품권', '식품·음료', '도서·문구'] })).toEqual({ ok: false, error: 'INVALID_INPUT' });
+    expect(await orderRows()).toEqual([]);
+  });
+
+  it('권한이 없으면 아무것도 쓰지 않는다', async () => {
+    await seed();
+    mocks.denied = true;
+    await expect(savePgRecommendationProductCategoryOrderAction(db, { categories: ['상품권', '식품·음료', '도서·문구'] })).rejects.toThrow('UNAUTHENTICATED');
+    expect(await orderRows()).toEqual([]);
+    expect(await orderAudits()).toEqual([]);
+  });
+
+  it('테이블이 없으면 안내 코드로 끝내고 조회는 missing 을 돌려준다', async () => {
+    await seed();
+    await client.exec('DROP TABLE pg_recommendation_product_category_order');
+    expect(await savePgRecommendationProductCategoryOrderAction(db, { categories: ['상품권', '식품·음료', '도서·문구'] })).toEqual({ ok: false, error: 'CATEGORY_ORDER_TABLE_MISSING' });
+    expect(await listPgRecommendationProductCategoryOrder(db)).toEqual({ status: 'missing' });
+    expect(await orderAudits()).toEqual([]);
   });
 });

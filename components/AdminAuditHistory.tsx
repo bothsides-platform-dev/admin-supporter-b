@@ -20,7 +20,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'agreement_rates.saved': '수수료 기준 변경',
   'membership.approve': '멤버 승인', 'membership.reject': '멤버 반려',
   'pg_recommendation.group_save': '업종 저장', 'pg_recommendation.group_delete': '업종 삭제',
-  'pg_recommendation.product_save': '판매 상품 저장', 'pg_recommendation.product_delete': '판매 상품 삭제',
+  'pg_recommendation.product_save': '판매 상품 저장', 'pg_recommendation.product_category_order_save': '판매 상품 분류 순서 변경', 'pg_recommendation.product_delete': '판매 상품 삭제',
   'pg_recommendation.group_products_save': '업종 소속 상품 변경',
   'workspace.grade.update': '영중소구간 변경', 'rfp.extend_deadline': '마감 연장',
   'rfp.reminder.send': '리마인더 요청 (발송 미확인)', 'bid.withdraw': '입찰 철회',

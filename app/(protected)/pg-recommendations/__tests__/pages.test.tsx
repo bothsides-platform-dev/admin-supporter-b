@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   listSellers: vi.fn(),
   listGroups: vi.fn(),
   listProducts: vi.fn(),
+  listCategoryOrder: vi.fn(),
   actionDb: vi.fn(),
 }));
 vi.mock('@/lib/auth/admin-session', () => ({ requireAdminSession: mocks.requireAdminSession }));
@@ -13,6 +14,7 @@ vi.mock('@/lib/server/queries/admin/sellers', () => ({ listSellers: mocks.listSe
 vi.mock('@/lib/server/queries/admin/pgRecommendations', () => ({
   listPgRecommendationGroups: mocks.listGroups,
   listPgRecommendationProducts: mocks.listProducts,
+  listPgRecommendationProductCategoryOrder: mocks.listCategoryOrder,
 }));
 vi.mock('@/lib/server/actions/auth/_shared', () => ({ actionDb: mocks.actionDb }));
 vi.mock('@/lib/server/actions/admin/pgRecommendationGroups', () => ({
@@ -20,7 +22,7 @@ vi.mock('@/lib/server/actions/admin/pgRecommendationGroups', () => ({
 }));
 vi.mock('@/lib/server/actions/admin/pgMatchingPolicy', () => ({ saveMatchingPolicyAction: vi.fn(), saveMatchingDefaultsAction: vi.fn() }));
 vi.mock('@/lib/server/actions/admin/pgRecommendationProducts', () => ({
-  savePgRecommendationProductAction: vi.fn(), deletePgRecommendationProductAction: vi.fn(), setPgRecommendationGroupProductsAction: vi.fn(),
+  savePgRecommendationProductAction: vi.fn(), deletePgRecommendationProductAction: vi.fn(), savePgRecommendationProductCategoryOrderAction: vi.fn(), setPgRecommendationGroupProductsAction: vi.fn(),
 }));
 
 import { pgMatchingDefaults, pgMatchingPolicies } from '@/lib/db/schema';
@@ -76,6 +78,7 @@ beforeEach(async () => {
     { id: TRIP, name: '여행 상품', sortOrder: 1, mccCode: null, mccVersion: null, pgWorkspaceIds: [] },
   ]);
   mocks.listProducts.mockResolvedValue(products);
+  mocks.listCategoryOrder.mockResolvedValue({ status: 'ready', categories: [] });
   mocks.actionDb.mockReturnValue(db([{ groupId: BOOK, policy: bookPolicy }], [{ policy: { risk: 'gray', candidates: [candidate(PG_A)] } }]));
 });
 
@@ -169,6 +172,54 @@ describe('상품 관리', () => {
     const html = await render();
     expect(html).not.toContain('>상품 추가</h2>');
     expect(html).toMatch(/<fieldset[^>]*\sdisabled=""/);
+  });
+
+  it('분류 순서 칸이 저장한 순서대로 분류와 상품 수를 보여주고 목록도 그 순서를 따른다', async () => {
+    mocks.listCategoryOrder.mockResolvedValue({ status: 'ready', categories: ['상품권·환금성 상품', '여행·숙박'] });
+    const html = await render();
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(html).toContain('>분류 순서</h2>');
+    expect(html.indexOf('>분류 순서</h2>')).toBeGreaterThan(html.indexOf('>상품 추가</h2>'));
+    expect(html.indexOf('>분류 순서</h2>')).toBeLessThan(html.indexOf('등록된 상품 ('));
+    const hidden = [...html.matchAll(/<input[^>]*type="hidden"[^>]*name="category"[^>]*>/g)].map(match => match[0].match(/value="([^"]*)"/)?.[1]);
+    expect(hidden).toEqual(['상품권·환금성 상품', '여행·숙박', '도서·문구']);
+    expect(text).toContain('상품 1개');
+    expect(html).toContain('aria-label="‘도서·문구’ 아래로"');
+    expect(html).toContain('순서 저장');
+    // 상품 목록도 같은 순서다.
+    const listed = [...html.matchAll(/<strong>([^<]+)<\/strong>/g)].map(match => match[1]);
+    expect(listed).toEqual(['모바일 상품권', '패키지 여행', '전자책']);
+    expect(text).toContain('표시 순서 (같은 분류 안에서)');
+  });
+
+  it('분류 순서 테이블이 없으면 안내만 보이고 상품은 지금 순서 그대로다', async () => {
+    mocks.listCategoryOrder.mockResolvedValue({ status: 'missing' });
+    const html = await render();
+    expect(html).toContain('>분류 순서</h2>');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('분류 순서를 담을 테이블이 아직 없어요. 메인 앱(bidit)의 scripts/migrations/20261211-product-category-order.sql을 먼저 적용해주세요.');
+    expect(html).not.toContain('순서 저장');
+    expect([...html.matchAll(/<strong>([^<]+)<\/strong>/g)].map(match => match[1])).toEqual(['전자책', '패키지 여행', '모바일 상품권']);
+  });
+
+  it('상품이 없으면 분류 순서 칸을 그리지 않는다', async () => {
+    mocks.listProducts.mockResolvedValue([]);
+    expect(await render()).not.toContain('>분류 순서</h2>');
+  });
+
+  it('편집 권한이 없으면 분류 순서 버튼이 모두 꺼지고 저장 버튼이 없다', async () => {
+    mocks.requireAdminSession.mockResolvedValue({ adminId: 'viewer@example.com', role: 'viewer' });
+    const html = await render();
+    expect(html).toContain('>분류 순서</h2>');
+    expect(html).not.toContain('순서 저장');
+    const reorder = html.match(/<button[^>]*aria-label="‘[^"]*’ (?:위로|아래로)"[^>]*>/g) ?? [];
+    expect(reorder).toHaveLength(6);
+    expect(reorder.every(tag => /\sdisabled(=|\s|>)/.test(tag))).toBe(true);
+  });
+
+  it('분류 순서 저장 결과와 오류를 알려준다', async () => {
+    expect((await render({ saved: '1', order: '1' })).replace(/<[^>]+>/g, '')).toContain('분류 순서를 저장했어요.');
+    expect((await render({ error: 'CATEGORIES_CHANGED' })).replace(/<[^>]+>/g, '')).toContain('순서를 정하는 사이 분류가 바뀌었어요.');
+    expect((await render({ error: 'CATEGORY_ORDER_TABLE_MISSING' })).replace(/<[^>]+>/g, '')).toContain('분류 순서를 담을 테이블이 아직 없어 저장하지 못했어요.');
   });
 
   it('저장 오류를 사람이 읽는 문장으로 보여준다', async () => {

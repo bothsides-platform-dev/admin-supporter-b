@@ -2,12 +2,14 @@ import { redirect } from 'next/navigation';
 import { AdminPageHeader } from '@/components/AdminPageHeader';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ProductBrowser } from '@/components/ProductBrowser';
+import { ProductCategoryOrderEditor } from '@/components/ProductCategoryOrderEditor';
 import { requireAdminSession } from '@/lib/auth/admin-session';
 import { hasPermission } from '@/lib/auth/permissions';
 import { industryDisplay } from '@/lib/industry-display';
+import { orderProductsByCategory, productCategories } from '@/lib/product-category-order';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
-import { deletePgRecommendationProductAction, savePgRecommendationProductAction } from '@/lib/server/actions/admin/pgRecommendationProducts';
-import { listPgRecommendationGroups, listPgRecommendationProducts, type PgRecommendationProductRow } from '@/lib/server/queries/admin/pgRecommendations';
+import { deletePgRecommendationProductAction, savePgRecommendationProductAction, savePgRecommendationProductCategoryOrderAction } from '@/lib/server/actions/admin/pgRecommendationProducts';
+import { listPgRecommendationGroups, listPgRecommendationProductCategoryOrder, listPgRecommendationProducts, type PgRecommendationProductRow } from '@/lib/server/queries/admin/pgRecommendations';
 import { Notices, inputClass, primaryButtonClass } from '../_forms';
 
 export const metadata = { title: '상품 관리' };
@@ -29,6 +31,13 @@ async function save(form: FormData) {
   });
   if (!result.ok) redirect(`${HERE}?error=${encodeURIComponent(result.error)}`);
   redirect(`${HERE}?saved=1`);
+}
+
+async function saveCategoryOrder(form: FormData) {
+  'use server';
+  const result = await savePgRecommendationProductCategoryOrderAction(actionDb(), { categories: form.getAll('category').map(String) });
+  if (!result.ok) redirect(`${HERE}?error=${encodeURIComponent(result.error)}`);
+  redirect(`${HERE}?saved=1&order=1`);
 }
 
 type GroupOption = { id: string; label: string };
@@ -55,7 +64,7 @@ function ProductForm({ product, groupOptions, nextOrder }: { product?: PgRecomme
         {groupOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
       </select>
     </label>
-    <label className="space-y-1 text-body-small" htmlFor={`${prefix}-order`}><span className="block">표시 순서</span>
+    <label className="space-y-1 text-body-small" htmlFor={`${prefix}-order`}><span className="block">표시 순서 (같은 분류 안에서)</span>
       <input id={`${prefix}-order`} name="sortOrder" type="number" min={0} max={10000} required defaultValue={product?.sortOrder ?? nextOrder} className={`${inputClass} md-numeric`} />
     </label>
     <div className="sm:col-span-2"><button type="submit" className={primaryButtonClass}>{product ? '변경 저장' : '상품 추가'}</button></div>
@@ -65,25 +74,29 @@ function ProductForm({ product, groupOptions, nextOrder }: { product?: PgRecomme
 export default async function ProductManagementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; saved?: string; deleted?: string }>;
+  searchParams: Promise<{ error?: string; saved?: string; deleted?: string; order?: string }>;
 }) {
   const session = await requireAdminSession();
   const canEdit = hasPermission(session, 'recommendation.edit');
-  const [{ error, saved, deleted }, groups, products] = await Promise.all([
+  const [{ error, saved, deleted, order }, groups, listedProducts, categoryOrder] = await Promise.all([
     searchParams,
     listPgRecommendationGroups(),
     listPgRecommendationProducts(),
+    listPgRecommendationProductCategoryOrder(),
   ]);
+  // 테이블이 아직 없으면 지금처럼 상품 표시 순서 그대로 둔다.
+  const products = categoryOrder.status === 'ready' ? orderProductsByCategory(listedProducts, categoryOrder.categories) : listedProducts;
   const groupOptions = groups.map(group => ({ id: group.id, label: industryDisplay(group).displayName }));
   const groupName = new Map(groupOptions.map(option => [option.id, option.label]));
-  const categories = [...new Set(products.map(product => product.category))];
+  const categories = productCategories(products);
+  const categoryCounts = categories.map(name => ({ name, count: products.filter(product => product.category === name).length }));
   const nextOrder = Math.min(10000, Math.max(-1, ...products.map(product => product.sortOrder)) + 1);
 
   return (
     <div className="max-w-5xl space-y-6">
       <AdminPageHeader title="상품 관리" breadcrumbs={[{ label: '업종 관리', href: '/pg-recommendations' }]}
         description="구매사가 견적을 작성할 때 고르는 판매 상품이에요. 상품을 업종에 연결하면 구매사가 그 상품을 골랐을 때 연결 업종의 접수 기준과 추천 PG를 적용해요." />
-      <Notices error={error} saved={saved} savedMessage={deleted ? '상품을 삭제했어요.' : '저장했어요.'} />
+      <Notices error={error} saved={saved} savedMessage={order ? '분류 순서를 저장했어요.' : deleted ? '상품을 삭제했어요.' : '저장했어요.'} />
       <p role="note" className="rounded border border-outline px-4 py-3 text-body-small">
         {products.length === 0
           ? '지금은 등록된 상품이 없어 구매사에게 업종을 직접 물어봐요. 상품을 한 개라도 등록하면 그때부터 구매사 견적 작성이 업종 질문 대신 상품 질문을 보여줘요. 목록을 갖춘 뒤에 공개하려면 초기 목록 SQL을 먼저 적용해주세요.'
@@ -95,6 +108,17 @@ export default async function ProductManagementPage({
       {canEdit && <section className="space-y-3">
         <h2 className="text-title-small font-semibold">상품 추가</h2>
         <div className="rounded border border-outline-variant p-4"><ProductForm groupOptions={groupOptions} nextOrder={nextOrder} /></div>
+      </section>}
+
+      {products.length > 0 && <section className="space-y-3">
+        <h2 className="text-title-small font-semibold">분류 순서</h2>
+        {categoryOrder.status === 'missing'
+          ? <p role="alert" className="rounded border border-outline px-4 py-3 text-body-small">분류 순서를 담을 테이블이 아직 없어요. 메인 앱(bidit)의 <code>scripts/migrations/20261211-product-category-order.sql</code>을 먼저 적용해주세요. 그때까지 분류는 상품 표시 순서대로 보여요.</p>
+          : <>
+            <p className="text-body-small text-on-surface-variant">구매사 견적 작성의 ‘분류로 찾아요’에 이 순서로 보여요. 넓은 화면에서는 두 개씩 한 줄로 놓여 1·2번이 첫 줄이에요. 같은 분류 안의 상품은 상품마다 정한 표시 순서를 따라요.</p>
+            <p className="text-body-small text-on-surface-variant">저장한 뒤에 새로 생긴 분류는 다시 저장하기 전까지 맨 뒤에 보여요. 상품의 분류 이름을 바꾸면 새 분류가 되어 맨 뒤로 가요.</p>
+            <ProductCategoryOrderEditor key={categories.join('\u0000')} categories={categoryCounts} disabled={!canEdit} action={saveCategoryOrder} />
+          </>}
       </section>}
 
       <section className="space-y-3">
