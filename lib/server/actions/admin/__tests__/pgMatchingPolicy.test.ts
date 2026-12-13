@@ -14,16 +14,16 @@ beforeEach(async () => {
   auth.denied = false;
   client = new PGlite();
   await client.exec(`
-    CREATE TABLE workspaces (id uuid PRIMARY KEY, type text, status text);
+    CREATE TABLE workspaces (id uuid PRIMARY KEY, type text, status text, name text);
     CREATE TABLE pg_recommendation_groups (id uuid PRIMARY KEY, name text);
     CREATE TABLE pg_matching_defaults (id text PRIMARY KEY, policy jsonb NOT NULL, updated_at timestamptz DEFAULT now());
     CREATE TABLE pg_matching_policies (group_id uuid PRIMARY KEY REFERENCES pg_recommendation_groups(id), policy jsonb NOT NULL, updated_at timestamptz DEFAULT now());
     CREATE TABLE admin_audit_logs (id uuid DEFAULT gen_random_uuid(), actor text, action text, entity_type text, entity_id uuid, payload_json jsonb, occurred_at timestamptz DEFAULT now());
-    INSERT INTO workspaces VALUES ('${pg}', 'pg', 'active'), ('${buyer}', 'buyer', 'active');
+    INSERT INTO workspaces VALUES ('${pg}', 'pg', 'active', '토스페이먼츠'), ('${buyer}', 'buyer', 'active', '구매사');
     INSERT INTO pg_recommendation_groups VALUES ('${groupId}', '일반 판매');
   `);
 });
-afterEach(async () => { await client.close(); });
+afterEach(async () => { vi.restoreAllMocks(); await client.close(); });
 it('관리자 분류와 PG 순서·요율 조건을 저장하고 감사 기록을 남긴다', async () => {
   const policy = { risk: 'gray' as const, candidates: [candidate] };
   expect(await savePgMatchingPolicyAction(drizzle(client), { groupId, policy })).toEqual({ ok: true });
@@ -78,4 +78,22 @@ it('0%도 적용 조건이 필수이며 모두 비우면 조건 없이 저장한
   const policy = { risk: 'gray' as const, candidates: [{ ...candidate, feesByTier, feeNote: '' }] };
   expect(await savePgMatchingDefaultsAction(drizzle(client), policy)).toEqual({ ok: true });
   expect((await savePgMatchingDefaultsAction(drizzle(client), { ...policy, candidates: [{ ...policy.candidates[0], feesByTier: { ...feesByTier, sme1: 0 } }] })).ok).toBe(false);
+});
+
+it('해당 PG의 공개 가맹점만 저장하고 지정한 순서를 보존한다', async () => {
+  const request = vi.spyOn(globalThis, 'fetch');
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  request.mockImplementation(async () => Response.json({ customerNames: true }));
+  const db = drizzle(client);
+  const save = (customerNames: string[]) => savePgMatchingPolicyAction(db, {
+    groupId, policy: { risk: 'white', candidates: [{ ...candidate, customerNames }] },
+  });
+  expect(await save(['무신사'])).toEqual({ ok: false, error: 'REFERENCES_NOT_READY' });
+  expect((await client.query('SELECT * FROM pg_matching_policies')).rows).toEqual([]);
+  for (const names of [['스타벅스'], ['디올', '디올'], ['디올', '무신사', '여기어때', '쏘카']]) {
+    expect((await save(names)).ok).toBe(false);
+  }
+  expect(await save(['디올', '무신사'])).toEqual({ ok: true });
+  expect((await client.query('SELECT policy FROM pg_matching_policies')).rows)
+    .toMatchObject([{ policy: { candidates: [{ customerNames: ['디올', '무신사'] }] } }]);
 });

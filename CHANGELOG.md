@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.4.1] - 2026-12-14
+
+### Added
+
+- 업종별 추천 PG와 기본 PG에서 카드에 표시할 가맹점을 최대 세 곳까지 직접 고르거나 자동 추천으로 되돌릴 수 있다.
+
 ## [0.11.4.0] - 2026-12-11
 
 ### Added

@@ -12,7 +12,11 @@ const identity = {
   detail: z.string().trim().min(1).max(500).optional(),
   feeNote: z.string().trim().max(300),
 };
-const candidateSchema = z.object({ ...identity, annualFeeWon: z.number().int().nonnegative().optional(), feesByTier: matchingFeesSchema }).strict()
+const candidateSchema = z.object({
+  ...identity,
+  customerNames: z.array(z.string().trim().min(1).max(40)).min(1).max(3)
+    .refine(names => new Set(names).size === names.length).optional(),
+  annualFeeWon: z.number().int().nonnegative().optional(), feesByTier: matchingFeesSchema }).strict()
   .refine(c => Object.values(c.feesByTier).every(fee => fee === null) || c.feeNote.length > 0,
     '요율과 적용 조건을 확인해주세요');
 const legacyCandidateSchema = z.object({

@@ -1,3 +1,6 @@
+import { referenceBrand } from '@/lib/pg-customer-directory';
+import { customerCatalog, selectCustomers } from '@/lib/pg-customer-catalog';
+import { CustomerFields } from './CustomerFields';
 import { redirect } from 'next/navigation';
 import { MERCHANT_TIERS, MERCHANT_TIER_LABELS } from '@/lib/types/bid';
 import { parseMatchingFeesForm, parseMatchingTextForm, type MatchingPolicy } from '@/lib/pg-matching-policy';
@@ -10,6 +13,8 @@ import type { listSellers } from '@/lib/server/queries/admin/sellers';
 // 업종 관리의 세 화면(목록·업종 상세·상품 관리)이 함께 쓰는 안내와 폼.
 
 const ERRORS: Record<string, string> = {
+  REFERENCES_NOT_READY: '구매사 앱의 가맹점 설정 지원 여부를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.',
+  INVALID_REFERENCES: '해당 PG사의 가맹점 목록에서 다시 선택해 주세요.',
   INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·연회비·등급별 요율과 적용 조건을 다시 봐주세요.',
   PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
   GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
@@ -71,17 +76,19 @@ export function GroupForm({ group, returnTo }: { group?: PgRecommendationGroupRo
 type SellerOption = Awaited<ReturnType<typeof listSellers>>[number];
 
 /** 접수 기준과 추천 PG. `groupId` 가 없으면 기본 추천 PG(항상 추가 검토)를 저장한다. */
-export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', candidates: [] }, returnTo }: {
-  groupId?: string; sellers: SellerOption[]; policy?: MatchingPolicy; returnTo: string;
+export function PolicyForm({ groupId, industry, sellers, policy = { risk: 'unconfigured', candidates: [] }, returnTo }: {
+  groupId?: string; industry?: string; sellers: SellerOption[]; policy?: MatchingPolicy; returnTo: string;
 }) {
   async function savePolicy(form: FormData) {
     'use server';
     const selected = form.getAll('candidate').map(String);
     const candidates = selected.map(id => {
+      const customerNames = form.getAll(`${id}:customer`).map(String).filter(Boolean);
       const annualFeeWon = String(form.get(`${id}:annualFeeWon`) ?? '').trim();
       return {
         pgWorkspaceId: id,
         ...parseMatchingTextForm(form, id),
+        ...(customerNames.length ? { customerNames } : {}),
         ...(annualFeeWon === '' ? {} : { annualFeeWon: Number(annualFeeWon) }),
         feesByTier: parseMatchingFeesForm(form, id),
         feeNote: String(form.get(`${id}:note`) ?? ''),
@@ -113,6 +120,7 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
     <p className="text-body-small text-on-surface-variant">추천할 PG사를 펼쳐 ‘추천에 포함하기’를 선택해요. 우선순위 숫자가 작은 PG사를 먼저 추천하고, 활성 PG사만 구매사에게 보여요. 접수 불가 업종은 추천하지 않아요.</p>
     <div className="space-y-2">
       {ordered.map((seller, index) => {
+        const brand = referenceBrand(seller.name);
         const candidate = policy.candidates.find(c => c.pgWorkspaceId === seller.id);
         return <details key={seller.id} open={!!candidate} className="rounded border border-outline-variant p-3">
           <summary className="cursor-pointer text-body-small">{seller.name}, {candidate ? '추천에 포함' : '미포함'}{seller.status !== 'active' ? ', 비활성' : ''}</summary>
@@ -121,6 +129,13 @@ export function PolicyForm({ groupId, sellers, policy = { risk: 'unconfigured', 
             <label className="text-body-small">우선순위<input className={`${inputClass} md-numeric`} type="number" min={1} max={1000} name={`${seller.id}:order`} defaultValue={index + 1} /></label>
             <label className="text-body-small sm:col-span-2">한 줄 요약<input className={inputClass} maxLength={300} placeholder="추천하는 이유를 한 문장으로 적어 주세요." name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
             <label className="text-body-small sm:col-span-2">상세 설명 (선택)<textarea className={inputClass} rows={4} maxLength={500} placeholder="요약을 뒷받침하는 근거를 적어 주세요." name={`${seller.id}:detail`} defaultValue={candidate?.detail ?? ''} /></label>
+            {brand && <CustomerFields
+              key={JSON.stringify(candidate?.customerNames)}
+              id={seller.id}
+              options={customerCatalog[brand]}
+              initial={candidate?.customerNames}
+              automatic={industry ? selectCustomers(brand, industry) : undefined}
+            />}
             {MERCHANT_TIERS.map(tier => <label key={tier} className="text-body-small">{MERCHANT_TIER_LABELS[tier]} 판가 수수료 (%)<input className={`${inputClass} md-numeric`} type="number" step="any" min={0} max={100} name={`${seller.id}:${tier}`} defaultValue={candidate?.feesByTier[tier] ?? ''} /></label>)}
             <div>
               <label className="text-body-small">연회비 (원)

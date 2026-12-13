@@ -253,3 +253,19 @@ it.each([BOOK, undefined])('추천 폼은 PG별 연회비를 저장하고 지운
     else expect(policy.candidates[1]).not.toHaveProperty('annualFeeWon');
   }
 });
+
+it('가맹점 선택 순서를 저장하고 전부 지우면 자동 추천으로 복원한다', async () => {
+  vi.mocked(savePgMatchingPolicyAction).mockResolvedValue({ ok: true });
+  const form = PolicyForm({ groupId: BOOK, sellers: [], returnTo: '/pg-recommendations' });
+  const data = new FormData();
+  data.set('candidate', PG_A);
+  data.set('risk', 'white');
+  for (const name of ['디올', '', '무신사']) data.append(`${PG_A}:customer`, name);
+  const save = async () => {
+    await expect(form.props.action(data)).rejects.toThrow('NEXT_REDIRECT');
+    return vi.mocked(savePgMatchingPolicyAction).mock.lastCall![1].policy.candidates[0];
+  };
+  expect(await save()).toHaveProperty('customerNames', ['디올', '무신사']);
+  data.set(`${PG_A}:customer`, '');
+  expect(await save()).not.toHaveProperty('customerNames');
+});
