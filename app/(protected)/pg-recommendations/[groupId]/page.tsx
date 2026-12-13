@@ -91,7 +91,7 @@ export default async function IndustryDetailPage({
         <section className="space-y-3 rounded border border-outline-variant p-4">
           <h2 className="text-title-small font-semibold">접수 기준과 추천 PG</h2>
           <p className="text-body-small text-on-surface-variant">이 업종의 구매사에게 어떤 PG사를 어떤 순서로 추천할지 정해요. 같은 PG사를 여러 업종에서 추천할 수 있어요.</p>
-          <PolicyForm groupId={groupId} sellers={sellers} policy={policy} returnTo={here} />
+          <PolicyForm groupId={groupId} industry={group.name} sellers={sellers} policy={policy} returnTo={here} />
         </section>
 
         <section className="space-y-3 rounded border border-outline-variant p-4">
