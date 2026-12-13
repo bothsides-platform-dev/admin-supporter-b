@@ -4,10 +4,10 @@ export type AdminNavigationCountKey = 'review' | 'nameChange' | 'pgMembers';
 export type AdminNavigationCounts = Partial<Record<AdminNavigationCountKey, number>>;
 export type AdminNavigationItem = { href: string; label: string; permission: AdminPermission; countKey?: AdminNavigationCountKey; fullPage?: boolean };
 /** 접힘 상태를 쿠키에 남길 때 쓰는 그룹 키. 라벨을 바꿔도 저장된 상태가 유지되도록 따로 둔다. */
-export const ADMIN_NAVIGATION_GROUP_IDS = ['home', 'queues', 'records', 'insights', 'settings', 'system'] as const;
+export const ADMIN_NAVIGATION_GROUP_IDS = ['home', 'queues', 'records', 'insights', 'content', 'settings', 'system'] as const;
 export type AdminNavigationGroupId = typeof ADMIN_NAVIGATION_GROUP_IDS[number];
 export type AdminNavigationGroup = { id: AdminNavigationGroupId; label: string; items: AdminNavigationItem[] };
-/** 운영자가 그 화면에서 하는 일로 묶는다: 시작점, 비워야 할 큐, 찾아보는 기록, 지켜보는 흐름, 서비스 규칙, 관리자·보안. */
+/** 운영자가 그 화면에서 하는 일로 묶는다: 시작점, 비워야 할 큐, 찾아보는 기록, 지켜보는 흐름, docs 콘텐츠, 서비스 규칙, 관리자·보안. */
 export const ADMIN_NAVIGATION: AdminNavigationGroup[] = [
   { id: 'home', label: '홈', items: [
     { href: '/', label: '대시보드', permission: 'data.view' },
@@ -32,6 +32,11 @@ export const ADMIN_NAVIGATION: AdminNavigationGroup[] = [
     { href: '/pg-status', label: 'PG사별 현황', permission: 'data.view' },
     { href: '/guest-journeys', label: '견적 작성 여정', permission: 'data.view' },
     { href: '/docs-chat', label: '문서 사이트 대화', permission: 'data.view' },
+  ] },
+  { id: 'content', label: '문서 사이트', items: [
+    { href: '/docs-content/articles', label: '도입 가이드', permission: 'docs.edit' },
+    { href: '/docs-content/glossary', label: '용어 사전', permission: 'docs.edit' },
+    { href: '/docs-content/authors', label: '저자', permission: 'docs.edit' },
   ] },
   { id: 'settings', label: '서비스 설정', items: [
     { href: '/pg-recommendations', label: '업종 관리', permission: 'data.view' },

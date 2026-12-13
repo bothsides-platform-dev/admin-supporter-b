@@ -16,7 +16,7 @@ describe('관리 메뉴 구성', () => {
     expect(new Set(hrefs).size).toBe(hrefs.length);
     expect([...hrefs].sort()).toEqual([
       '/', '/admin/pg-members', '/admins', '/agreement-rates', '/audit-log', '/buyers', '/consultations',
-      '/docs-chat', '/guest-journeys', '/instant-quotes', '/marketing/', '/metrics', '/name-change-requests',
+      '/docs-chat', '/docs-content/articles', '/docs-content/authors', '/docs-content/glossary', '/guest-journeys', '/instant-quotes', '/marketing/', '/metrics', '/name-change-requests',
       '/observability', '/passkeys', '/pg-recommendations', '/pg-status', '/review', '/rfps', '/search',
       '/sellers', '/tasks', '/users',
     ]);
