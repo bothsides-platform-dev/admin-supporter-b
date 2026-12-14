@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- NHN KCP 추천 가맹점에 Apple, 스타벅스, IKEA를 추가하고 기본값으로 지정했다.
+- KG이니시스 기본 가맹점을 Apple, 스타벅스, IKEA로 변경했다.
 
 ## [0.11.4.1] - 2026-12-14
 
