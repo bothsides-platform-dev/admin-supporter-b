@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- NHN KCP의 기본 가맹점을 쿠팡, 네이버, Apple로 변경했다.
 - KG이니시스 기본 가맹점을 Apple, 스타벅스, IKEA로 변경했다.
 
 ## [0.11.4.1] - 2026-12-14
