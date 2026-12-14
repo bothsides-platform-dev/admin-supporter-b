@@ -68,3 +68,19 @@ it('저장하면 지금 순서의 분류를 폼 액션으로 보낸다', () => {
   expect(action).toHaveBeenCalledTimes(1);
   expect((action.mock.calls[0][0] as FormData).getAll('category')).toEqual(['도서·문구', '상품권', '식품·음료']);
 });
+
+it('손잡이로 여러 칸을 옮기고 처음대로 되돌린다', () => {
+  const { container } = render(<ProductCategoryOrderEditor categories={categories} disabled={false} action={vi.fn()} />);
+  const handle = screen.getByRole('button', { name: '상품권 순서 이동' });
+  handle.setPointerCapture = vi.fn();
+  handle.hasPointerCapture = () => true;
+  screen.getAllByRole('listitem').forEach((row, index) => {
+    Object.defineProperty(row, 'offsetHeight', { value: index === 1 ? 72 : 48 });
+  });
+  fireEvent.pointerDown(handle, { pointerId: 1, isPrimary: true, button: 0, clientY: 160 });
+  fireEvent.pointerMove(handle, { pointerId: 1, clientY: 30 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  expect(hidden(container)).toEqual(['상품권', '도서·문구', '식품·음료']);
+  fireEvent.click(screen.getByRole('button', { name: '처음대로' }));
+  expect(hidden(container)).toEqual(categories.map(category => category.name));
+});

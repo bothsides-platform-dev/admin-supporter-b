@@ -15,7 +15,7 @@ it('드래그와 버튼 이동 후 저장 순위를 갱신하고 다시 선택�
   const handle = screen.getByRole('button', { name: 'A 순서 이동' });
   handle.setPointerCapture = vi.fn();
   handle.hasPointerCapture = () => true;
-  Object.defineProperty(handle.closest('li'), 'offsetHeight', { value: 48 });
+  for (const row of screen.getAllByRole('listitem')) Object.defineProperty(row, 'offsetHeight', { value: 48 });
   screen.getByRole('list').style.rowGap = '4px';
   fireEvent.pointerDown(handle, { pointerId: 1, isPrimary: true, button: 0, clientY: 10 });
   fireEvent.pointerMove(handle, { pointerId: 1, clientY: 115 });
