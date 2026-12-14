@@ -114,6 +114,9 @@ describe('업종 상세', () => {
     const html = await render(BOOK);
     const text = html.replace(/<[^>]+>/g, '');
     expect(text).toContain('지금 추천하는 PG사: 다라페이 → 가나페이');
+    expect(html).toContain('aria-label="다라페이 순서 이동"');
+    expect(html).toContain(`name="${PG_B}:order" value="1"`);
+    expect(html).toContain(`name="${PG_A}:order" value="2"`);
     const annualFeeInputs = html.match(/<input[^>]*:annualFeeWon[^>]*>/g) ?? [];
     expect(annualFeeInputs.find(input => input.includes(PG_B))).toContain('value="0"');
     expect(annualFeeInputs.find(input => input.includes(PG_A))).toContain('value=""');
@@ -134,7 +137,7 @@ describe('업종 상세', () => {
     expect(html.replace(/<[^>]+>/g, '')).toContain('미설정');
     expect(html.replace(/<[^>]+>/g, '')).toContain('이 업종의 판매 상품 (1개)');
     expect([checked(html, 'p-ebook'), checked(html, 'p-tour')]).toEqual([false, true]);
-    expect(html.replace(/<[^>]+>/g, '')).not.toContain('지금 추천하는 PG사:');
+    expect(html).toContain('고르지 않으면 기본 추천 PG를 안내해요.');
   });
 
   it('편집 권한이 없으면 폼을 잠근다', async () => {

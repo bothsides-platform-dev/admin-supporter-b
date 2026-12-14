@@ -1,3 +1,4 @@
+import { RecommendationOrder } from './RecommendationOrder';
 import { referenceBrand } from '@/lib/pg-customer-directory';
 import { customerCatalog, selectCustomers } from '@/lib/pg-customer-catalog';
 import { CustomerFields } from './CustomerFields';
@@ -102,31 +103,18 @@ export function PolicyForm({ groupId, industry, sellers, policy = { risk: 'uncon
   }
   const rank = (id: string) => { const i = policy.candidates.findIndex(c => c.pgWorkspaceId === id); return i < 0 ? 10000 : i; };
   const ordered = [...sellers].sort((a, b) => rank(a.id) - rank(b.id));
-  const recommended = ordered.filter(seller => rank(seller.id) < 10000);
-  return <form action={savePolicy} className="space-y-4">
-    {groupId ? <label className="block space-y-1 text-body-small">접수 기준
-      <select name="risk" defaultValue={policy.risk} className={inputClass}>
-        <option value="unconfigured">미설정 — 기본 추천 PG 사용</option>
-        <option value="white">White: 일반 업종</option>
-        <option value="gray">Gray: 추가 검토</option>
-        <option value="black">Black: 접수 불가</option>
-      </select>
-    </label> : <p className="text-body-small">기본 추천은 추가 검토 대상으로 안내해요. 활성 PG사를 한 곳 이상 선택해주세요.</p>}
-    <p className="text-body-small" role="status">
-      {recommended.length > 0
-        ? <>지금 추천하는 PG사: {recommended.map((seller, index) => <span key={seller.id}>{index > 0 && ' → '}<strong>{seller.name}</strong>{seller.status !== 'active' && ' (비활성)'}</span>)}</>
-        : groupId ? '추천하는 PG사가 없어요. 아래에서 PG사를 골라 주세요. 고르지 않으면 기본 추천 PG를 안내해요.' : '추천하는 PG사가 없어요.'}
-    </p>
-    <p className="text-body-small text-on-surface-variant">추천할 PG사를 펼쳐 ‘추천에 포함하기’를 선택해요. 우선순위 숫자가 작은 PG사를 먼저 추천하고, 활성 PG사만 구매사에게 보여요. 접수 불가 업종은 추천하지 않아요.</p>
-    <div className="space-y-2">
-      {ordered.map((seller, index) => {
+  const sellerLabel = (seller: SellerOption) => seller.status === 'active' ? seller.name : `${seller.name} (비활성)`;
+  const recommended = ordered
+    .filter(seller => rank(seller.id) < 10000 && (groupId || seller.status === 'active'))
+    .map(seller => ({ id: seller.id, name: sellerLabel(seller) }));
+  const fields = <div className="space-y-2">
+      {ordered.map(seller => {
         const brand = referenceBrand(seller.name);
         const candidate = policy.candidates.find(c => c.pgWorkspaceId === seller.id);
         return <details key={seller.id} open={!!candidate} className="rounded border border-outline-variant p-3">
-          <summary className="cursor-pointer text-body-small">{seller.name}, {candidate ? '추천에 포함' : '미포함'}{seller.status !== 'active' ? ', 비활성' : ''}</summary>
+          <summary className="cursor-pointer text-body-small">{sellerLabel(seller)}</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="flex items-center gap-2 text-body-small"><input type="checkbox" name="candidate" value={seller.id} disabled={!groupId && seller.status !== 'active'} defaultChecked={!!candidate} />추천에 포함하기</label>
-            <label className="text-body-small">우선순위<input className={`${inputClass} md-numeric`} type="number" min={1} max={1000} name={`${seller.id}:order`} defaultValue={index + 1} /></label>
+            <label className="flex items-center gap-2 text-body-small"><input type="checkbox" name="candidate" data-name={sellerLabel(seller)} value={seller.id} disabled={!groupId && seller.status !== 'active'} defaultChecked={!!candidate} />추천에 포함하기</label>
             <label className="text-body-small sm:col-span-2">한 줄 요약<input className={inputClass} maxLength={300} placeholder="추천하는 이유를 한 문장으로 적어 주세요." name={`${seller.id}:reason`} defaultValue={candidate?.reason ?? ''} /></label>
             <label className="text-body-small sm:col-span-2">상세 설명 (선택)<textarea className={inputClass} rows={4} maxLength={500} placeholder="요약을 뒷받침하는 근거를 적어 주세요." name={`${seller.id}:detail`} defaultValue={candidate?.detail ?? ''} /></label>
             {brand && <CustomerFields
@@ -147,7 +135,20 @@ export function PolicyForm({ groupId, industry, sellers, policy = { risk: 'uncon
           </div>
         </details>;
       })}
-    </div>
+    </div>;
+  return <form action={savePolicy} className="space-y-4">
+    {groupId ? <label className="block space-y-1 text-body-small">접수 기준
+      <select name="risk" defaultValue={policy.risk} className={inputClass}>
+        <option value="unconfigured">미설정 — 기본 추천 PG 사용</option>
+        <option value="white">White: 일반 업종</option>
+        <option value="gray">Gray: 추가 검토</option>
+        <option value="black">Black: 접수 불가</option>
+      </select>
+    </label> : <p className="text-body-small">기본 추천은 추가 검토 대상으로 안내해요. 활성 PG사를 한 곳 이상 선택해주세요.</p>}
+    {groupId && <p className="text-body-small text-on-surface-variant">활성 PG사만 구매사에게 보여요. 접수 불가 업종은 추천하지 않아요.</p>}
+    <RecommendationOrder key={JSON.stringify([groupId, recommended])} initial={recommended} industry={!!groupId}>
+      {fields}
+    </RecommendationOrder>
     <p className="text-body-small text-on-surface-variant">한 줄 요약은 구매사 추천 화면의 모든 PG사에 보여요. 상세 설명은 500자까지 적을 수 있고, 우선순위가 가장 높아 우선 추천으로 보이는 PG사에만 요약 아래에 보여요.</p>
     <p className="text-body-small text-on-surface-variant">구매사가 상담할 PG사를 처음 고를 때는 등급과 무관하게 영세 판가를 “영세 기준 수수료”로 강조해요. 거절·철회 뒤 다음 PG사를 고를 때는 구매사의 현재 등급 판가를 안내해요. 안내할 요율을 비우면 수수료는 견적에서 안내한다고 표시해요.</p>
     <button type="submit" className={primaryButtonClass}>{groupId ? '접수 기준과 추천 PG 저장' : '기본 추천 PG 저장'}</button>
