@@ -44,8 +44,9 @@ export default async function Restrictions({
       )}
       {!data ? (
         <p role="alert">
-          입점 불가 항목을 저장할 테이블이 없어요. 구매사 앱의 20261220-pg-product-eligibility.sql을 먼저
-          적용해 주세요.
+          입점 불가 항목을 저장할 테이블이나 열이 없어요. 구매사 앱의{' '}
+          <code className="break-all">20261220-pg-product-eligibility.sql</code>을 적용해 주세요. 이전에
+          적용했다면 최신 파일로 다시 실행해 주세요.
         </p>
       ) : pg ? (
         <PgEditor

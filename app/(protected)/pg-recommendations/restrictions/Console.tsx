@@ -48,7 +48,11 @@ function labelRule(rule: EligibilityRule, catalog: PreviewCatalog) {
         : '',
     ...(rule.question?.triggers ?? []),
     ...(rule.question?.exceptions ?? []),
-    ...(rule.question?.choices.flatMap((c) => [c.label, ...(c.requiredBy ?? [])]) ?? []),
+    ...(rule.question?.choices.flatMap((c) => [
+      c.label,
+      ...(c.requiredBy ?? []),
+      c.productId && catalog.products.find((p) => p.id === c.productId)?.name,
+    ]) ?? []),
   ].join(' ');
 }
 export function Directory({

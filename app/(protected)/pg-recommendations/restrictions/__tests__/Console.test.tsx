@@ -422,3 +422,44 @@ it('미리 보기에 직접 입력한 업종도 판정하고 입력을 바꾸면
   expect(field(/^제외 예문의 직접 입력 업종/).value).toBe('피규어');
   expect(screen.getByText(/이 항목만 검사 · 답변 확인 필요/)).toBeTruthy();
 });
+
+it('중지할 판본이 바뀌면 사유를 비운 이유를 알리고 새 사유를 요구한다', async () => {
+  const s = liveState();
+  editor(s);
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const latest = {
+    ...s,
+    revision: 2,
+    published: s.published.map((rule) => ({ ...rule, revision: rule.revision + 1 })),
+  };
+  save.mockResolvedValueOnce({ ok: false, error: '다른 관리자가 먼저 적용했어요.', latest });
+  input(/^중지 사유/, '기존 정책 중지');
+  click('적용을 중지해요');
+  await screen.findByText(/다른 관리자가 먼저 적용/);
+  click('최신 판본에서 내 입력을 이어가요');
+  const reason = field(/^중지 사유/);
+  const explanation = screen.getByText(/이전 중지 사유를 비웠어요/);
+  expect(reason.value).toBe('');
+  expect(reason.getAttribute('aria-describedby')).toContain(explanation.id);
+  expect(screen.getByRole('button', { name: '적용을 중지해요' }).matches(':disabled')).toBe(true);
+  expect(document.querySelector('[data-pending-edit]')).toBeNull();
+  input(/^중지 사유/, '새 판본 재확인');
+  expect(screen.queryByText(/이전 중지 사유를 비웠어요/)).toBeNull();
+  expect(screen.getByRole('button', { name: '적용을 중지해요' }).matches(':disabled')).toBe(false);
+});
+
+it('보기에서 연결한 상품의 이름으로도 해당 PG의 제한을 찾는다', () => {
+  const s = liveState();
+  const product = { id: crypto.randomUUID(), groupId: null, name: '회화 수강권' };
+  const rule = s.published[0];
+  rule.question!.choices[0].productId = product.id;
+  render(
+    <Directory
+      rows={[row(s)]}
+      products
+      initialQuery={product.name}
+      catalog={{ ...catalog, products: [product] }}
+    />,
+  );
+  expect(screen.getByRole('link', { name: rule.title })).toBeTruthy();
+});

@@ -158,6 +158,20 @@ describe('업종 상세', () => {
 describe('상품 관리', () => {
   const render = async (query = {}) => renderToStaticMarkup(await ProductManagementPage({ searchParams: Promise.resolve(query) }));
 
+  it('상품 추가나 이동이 제한되면 관련 상품·업종별 검색과 중지 공백을 안내한다', async () => {
+    const html = await render({error:'ELIGIBILITY_IN_USE', product:'p-ebook', group:TRIP});
+    const alert = html.match(/<p role="alert"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
+    expect(alert).toContain('상품 추가');
+    expect(alert).toContain('다시 적용할 때까지');
+    for (const name of ['전자책','서적 판매','여행 상품']) {
+      expect(alert).toContain('/pg-recommendations/restrictions?view=products&amp;q=' + encodeURIComponent(name));
+    }
+    expect(html).toContain('예시 (여러 품목은 쉼표로 구분해 주세요.');
+    const added = await render({error:'ELIGIBILITY_IN_USE',group:BOOK});
+    expect(added).toContain('‘서적 판매’ 입점 제한 찾기');
+    expect(added).not.toContain('‘전자책’ 입점 제한 찾기');
+  });
+
   it('상품마다 연결 업종을 보여주고, 연결 없는 상품을 기본 추천 PG로 표시한다', async () => {
     const html = await render();
     const text = html.replace(/<[^>]+>/g, '');

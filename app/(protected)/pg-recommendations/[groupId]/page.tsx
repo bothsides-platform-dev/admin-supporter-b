@@ -79,7 +79,7 @@ export default async function IndustryDetailPage({
         description={display.examples || undefined}>
         <Link className="text-primary hover:underline" href={'/pg-recommendations/restrictions?view=products&q='+encodeURIComponent(group.name)}>이 업종의 PG사별 불가 항목을 확인해요</Link>
       </AdminPageHeader>
-      <Notices error={error} saved={saved} />
+      <Notices error={error} saved={saved} restrictionNames={[group.name]} />
       {!canEdit && <p className="text-body-small text-on-surface-variant">조회 전용입니다. 변경은 수수료 담당자에게 요청해 주세요.</p>}
 
       <fieldset disabled={!canEdit} className="space-y-6 disabled:opacity-75">

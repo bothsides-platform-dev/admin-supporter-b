@@ -313,7 +313,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
     Partial<Record<EligibilityRule['target'], Pick<EligibilityRule, 'targetId' | 'question' | 'disallow'>>>
   >({});
   const [publishReason, setPublishReason] = useState('');
-  const [pause, setPause] = useState<{ versions: string; reason: string }>();
+  const [pause, setPause] = useState<{ versions: string; reason: string; changed?: boolean }>();
   const [reason, explain] = useState('');
   const [templateKey, reset] = useState(0);
   const rule = d.rule;
@@ -324,6 +324,15 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
     .map((r) => r.revision)
     .sort()
     .join(',');
+  // A pause reason only applies to the exact set the operator reviewed.
+  // Discard it on a version change, including a return to an earlier set.
+  if (pause && pause.versions !== versions) {
+    setPause(
+      versions && (pause.reason.trim() || pause.changed)
+        ? { versions, reason: '', changed: true }
+        : undefined,
+    );
+  }
   const pauseReason = versions && pause?.versions === versions ? pause.reason : '';
   const conflict = conflictPending ? '화면 위에서 최신 판본을 먼저 불러와 주세요.' : undefined;
   const dirty = JSON.stringify(draft) !== JSON.stringify(d);
@@ -783,6 +792,16 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
           {toPause.length > 0 && (
             <section className={section}>
               <h3 className="font-semibold">적용 중지</h3>
+              {pause?.changed && (
+                <p
+                  role="status"
+                  id="pause-versions-changed"
+                  className="text-body-small text-on-surface-variant"
+                >
+                  적용 중인 판본이나 예약이 바뀌어 이전 중지 사유를 비웠어요. 중지할 판본을 확인하고 사유를
+                  다시 적어 주세요.
+                </p>
+              )}
               <p id="pause-rule-hint">
                 현재 적용 중인 판본과 예약을 함께 중지해요.{' '}
                 {dirty && '편집한 내용은 저장하지 않고 화면에 유지해요. '}
@@ -793,6 +812,9 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 <input
                   className={box}
                   value={pauseReason}
+                  aria-describedby={
+                    pause?.changed ? 'pause-versions-changed pause-rule-hint' : 'pause-rule-hint'
+                  }
                   maxLength={500}
                   onChange={(e) => setPause({ versions, reason: e.target.value })}
                 />

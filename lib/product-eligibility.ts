@@ -118,7 +118,13 @@ export type PurchaserQuestion = {
   error?: string;
 };
 export type ProductCheck = { questions: PurchaserQuestion[]; error?: string };
-export type Block = { pgId: string; channels: Channel[]; ruleId: string; revision: number };
+export type Block = {
+  pgId: string;
+  channels: Channel[];
+  ruleId: string;
+  revision: number;
+  questionId?: string;
+};
 
 export function yesNoQuestion(
   key: string,
@@ -428,14 +434,49 @@ function hits(q: QuestionDefinition, text: string) {
   return { required, matched: required.length > 0 || q.triggers.some(has) };
 }
 
-// These standalone nouns also look like a short catalog name + the particle 과.
-// A catalog name is stronger evidence than a suffix, even when the next word is a product.
-const ambiguousNoun = /^(?:약과|안과|학과|단과|성과|외과|내과|정형외과|정신건강의학과)$/u;
+// These endings stay part of the noun even if a shorter catalog name (학, 약,
+// 컴퓨터공학) happens to precede 과.
+const ambiguousNoun = /(?:약과|한과|견과|안과|학과|단과|성과|결과|외과|내과|산부인과)$/u;
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
 // name. For a weak separator, look at its two neighbours, not the entire tail.
-function splitProductList(text: string, knownNames: Set<string>) {
+function listItemName(value: string, knownNames: Set<string>) {
+  // A catalog name can itself end in 판매, e.g. 서적 판매.
+  return knownNames.has(comparisonKey(value)) ? value : value.replace(salesSuffix, '').trim();
+}
+// Protect only the interior of a registered compound. A price, comment or
+// sales suffix does not turn "음료·커피·차" into three items. "·술" outside
+// that span is still a separate item. Keep punctuation in this comparison.
+function catalogInterior(text: string, names: string[]) {
+  const compact = (value: string) => basic(value).replace(/\s/gu, '');
+  const source = compact(text);
+  const positions = new Set<number>();
+  for (const raw of names) {
+    if (!/[,，·+&/]|[와과및]\s/u.test(raw)) continue;
+    const name = compact(raw);
+    if (name.length < 3) continue;
+    for (let at = source.indexOf(name); at >= 0; at = source.indexOf(name, at + 1)) {
+      for (let i = at + 1; i < at + name.length - 1; i++) positions.add(i);
+    }
+  }
+  return (index: number) => positions.size > 0 && positions.has(compact(text.slice(0, index)).length);
+}
+function splitProductList(
+  text: string,
+  {
+    names,
+    knownNames,
+    restricted,
+    selected,
+  }: {
+    names: string[];
+    knownNames: Set<string>;
+    restricted: Set<string>;
+    selected?: Set<string>;
+  },
+) {
+  const insideName = catalogInterior(text, names);
   const cuts: { index: number; token: string }[] = [];
   let depth = 0;
   for (const match of text.matchAll(/[（(［\[【）)］\]】,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
@@ -450,6 +491,7 @@ function splitProductList(text: string, knownNames: Set<string>) {
     }
     if (depth) continue;
     const i = match.index;
+    if (insideName(i)) continue;
     const prev = text[i - 1] ?? '';
     const next = text[i + 1] ?? '';
     if (',，'.includes(token) && /\p{N}/u.test(prev) && /\p{N}/u.test(next)) continue;
@@ -469,26 +511,30 @@ function splitProductList(text: string, knownNames: Set<string>) {
   }
   const parts: string[] = [];
   let start = 0;
-  const named = (s: string) => knownNames.has(comparisonKey(s.replace(salesSuffix, '')));
+  const named = (key: string) => knownNames.has(key) || selected?.has(key);
   for (const [pos, { index, token }] of cuts.entries()) {
     const left = text.slice(start, index).trim();
     const right = text.slice(index + 1, cuts[pos + 1]?.index).trim();
+    const a = comparisonKey(listItemName(left, knownNames));
+    const b = comparisonKey(listItemName(right, knownNames));
     if (token === '와' || token === '과' || token === '·' || token === '+') {
-      const bothKnown = named(left) && named(right);
+      const bothKnown = named(a) && named(b);
+      const needsCheck = restricted.has(a) || restricted.has(b);
+      const hasSelected = selected?.has(a) || (token !== '과' && selected?.has(b));
       const paid = hits(templates.chat, left).required.length || hits(templates.chat, right).required.length;
-      // Explicit sales phrases such as "맞춤 제작 팔찌와 의류 판매" and
-      // "의류와 개인 맞춤 자수" can include one unregistered item.
+      // A registered right-hand sale alone cannot turn the end of an unknown
+      // noun (e.g. 연구결과 발표 판매) into the conjunction 과.
       const listed =
-        (token === '와' || token === '과') &&
-        ((named(left) && /\s/.test(right)) || (named(right) && salesSuffix.test(right)));
-      if (!bothKnown && !paid && !listed) continue;
+        ((token === '와' || token === '과') && named(a) && /\s/.test(right)) ||
+        (token === '와' && named(b) && salesSuffix.test(right));
+      if (!bothKnown && !needsCheck && !hasSelected && !paid && !listed) continue;
     }
     if (
       '/&'.includes(token) &&
       !/\s/.test(text[index - 1] ?? '') &&
       !/\s/.test(text[index + 1] ?? '') &&
-      !named(left) &&
-      !named(right)
+      !named(a) &&
+      !named(b)
     )
       continue;
     if (left) parts.push(left);
@@ -505,12 +551,15 @@ function unambiguousExamples(selected: Catalog['products'][number], products: Ca
   const terms = (p: Catalog['products'][number]) =>
     [...(p.examples ?? '').split(','), ...(p.keywords ?? [])].map(comparisonKey).filter(Boolean);
   const others = new Set(products.filter((p) => p.id !== selected.id).flatMap(terms));
-  return { unique: new Set(terms(selected).filter((word) => !others.has(word))), others };
+  const unique = new Set(terms(selected).filter((word) => !others.has(word)));
+  unique.add(comparisonKey(selected.name));
+  return { unique, others };
 }
 
 export type ProductAssessment = ProductCheck & {
   blocked: Block[];
   black: boolean;
+  blackQuestionIds?: string[];
   configurationError: boolean;
   consultOnly: boolean;
   groupIds: string[];
@@ -626,25 +675,33 @@ export function assessProducts(
   const selected = new Set<string>();
   const titles = new Set<string>();
   const unresolved = new Set<string>();
-  const trackGroup = (groupId: string) => {
+  // Keep the question that introduced a restricted selection. Only the buyer's
+  // own visible question IDs may be used for correction, never the rule data.
+  const sources = new Map<string, string>();
+  const trackGroup = (groupId: string, question?: string) => {
+    if (question && !explicitGroups.has(groupId)) sources.set('industry/' + groupId, question);
     explicitGroups.add(groupId);
-    if (groups.get(groupId)?.black) out.black = true;
+    if (groups.get(groupId)?.black) {
+      out.black = true;
+      if (question) (out.blackQuestionIds ??= []).push(question);
+    }
   };
-  const trackProduct = (p: Catalog['products'][number]) => {
+  const trackProduct = (p: Catalog['products'][number], question?: string) => {
+    if (question && !explicitProducts.has(p.id)) sources.set('product/' + p.id, question);
     explicitProducts.add(p.id);
-    if (p.groupId) trackGroup(p.groupId);
+    if (p.groupId) trackGroup(p.groupId, question);
   };
-  function registerName(value: string) {
+  function registerName(value: string, question?: string) {
     const key = comparisonKey(value);
     let linked = false;
     for (const p of catalog.products)
       if (comparisonKey(p.name) === key) {
-        trackProduct(p);
+        trackProduct(p, question);
         if (p.groupId) linked = true;
       }
     for (const g of catalog.groups)
       if (comparisonKey(g.name) === key) {
-        trackGroup(g.id);
+        trackGroup(g.id, question);
         linked = true;
       }
     return linked;
@@ -653,22 +710,43 @@ export function assessProducts(
   for (const value of raw) if (!genericChat(value)) registerName(value);
   // A conjunction can name two different products even when the search UI
   // selected just one. Match complete segments, never arbitrary substrings.
-  const knownNames = new Set([...catalog.products, ...catalog.groups].map((p) => comparisonKey(p.name)));
+  const catalogNames = [...catalog.products, ...catalog.groups].map((p) => p.name);
+  const knownNames = new Set(catalogNames.map(comparisonKey));
+  const restrictedGroups = new Set(catalog.groups.filter((g) => g.black).map((g) => g.id));
+  const restrictedProducts = new Set<string>();
+  for (const { rule } of active) {
+    if (rule.target === 'industry') restrictedGroups.add(rule.targetId!);
+    if (rule.target === 'product') restrictedProducts.add(rule.targetId!);
+  }
+  const restrictedNames = new Set(
+    [
+      ...catalog.groups.filter((g) => restrictedGroups.has(g.id)),
+      ...catalog.products.filter(
+        (p) => restrictedProducts.has(p.id) || (p.groupId && restrictedGroups.has(p.groupId)),
+      ),
+    ].map((p) => comparisonKey(p.name)),
+  );
   const listedBlackProducts = new Set<string>();
   const listedBlackGroups = new Map<string, QuestionDefinition>();
   const registerSegments = (text: string) => {
     // Compound catalog names can themselves contain punctuation.
-    if (knownNames.has(comparisonKey(text))) return;
-    const segments = splitProductList(text, knownNames);
-    if (segments.length < 2) return;
+    if (knownNames.has(comparisonKey(text)) || !/[,，·+&/\n]|[와과및]\s/u.test(text)) return;
     const examples =
       original?.groupId && input.productOrigin === 'manual' && text === input.mainProducts
         ? unambiguousExamples(original, catalog.products)
         : undefined;
+    const segments = splitProductList(text, {
+      names: catalogNames,
+      knownNames,
+      restricted: restrictedNames,
+      selected: examples?.unique,
+    });
+    if (segments.length < 2) return;
+    const items = new Set<string>();
     let explained = 0;
     let unlisted = '';
     for (const segment of segments) {
-      const name = segment.replace(salesSuffix, '').trim();
+      const name = listItemName(segment, knownNames);
       if (
         !meaningful(name) ||
         genericChat(name) ||
@@ -680,6 +758,8 @@ export function assessProducts(
       )
         continue;
       const key = comparisonKey(name);
+      if (items.has(key)) continue;
+      items.add(key);
       const product = catalog.products.find((p) => comparisonKey(p.name) === key);
       const group = catalog.groups.find((g) => comparisonKey(g.name) === key);
       // A listed name still needs confirmation. Keep exact matches even when
@@ -698,8 +778,10 @@ export function assessProducts(
         if (!listedBlackGroups.has(group.id)) listedBlackGroups.set(group.id, q);
         continue;
       }
-      if (product) trackProduct(product);
-      else if (group) trackGroup(group.id);
+      if (product) {
+        trackProduct(product);
+        if (examples && product.id === original?.id) explained++;
+      } else if (group) trackGroup(group.id);
       if (!product?.groupId && !group) {
         if (!product && examples?.unique.has(key)) explained++;
         else {
@@ -709,9 +791,9 @@ export function assessProducts(
       }
       titles.add(product?.name ?? group?.name ?? name);
     }
-    // A single unmatched item alongside exact examples can be confirmed.
-    // An existing catalog link or a conflicting keyword is never overridden.
-    if (original && unlisted && explained === segments.length - 1 && !rawHits.matched) {
+    // One unknown item alongside the selected name or its unique examples.
+    // Placeholders, repetition and contact details are not additional items.
+    if (original && unlisted && explained > 0 && explained === items.size - 1 && !rawHits.matched) {
       const prompt = '‘' + unlisted + '’도 ‘' + original.name + '’에 해당하나요?';
       return {
         key: comparisonKey(unlisted),
@@ -832,15 +914,7 @@ export function assessProducts(
         (confirmSelection && original?.id === p.id)
       )
         continue;
-      if (
-        !(p.groupId && groups.get(p.groupId)?.black) &&
-        !active.some(
-          ({ rule }) =>
-            (rule.target === 'product' && rule.targetId === p.id) ||
-            (rule.target === 'industry' && rule.targetId === p.groupId),
-        )
-      )
-        continue;
+      if (!restrictedProducts.has(p.id) && !(p.groupId && restrictedGroups.has(p.groupId))) continue;
       if (hits(templates.chat, p.name).matched && rawHits.matched) continue;
       const q = yesNoQuestion(
         'product-' + p.id,
@@ -894,11 +968,11 @@ export function assessProducts(
       if (picked.id === 'yes') {
         if (itemCheck?.question === q) unresolved.delete(itemCheck.key);
         for (const [groupId, question] of listedBlackGroups) {
-          if (q === question) trackGroup(groupId);
+          if (q === question) trackGroup(groupId, key);
         }
       }
       if (confirmSelection && q.key === 'group-' + (inferredGroup ?? original?.id)) {
-        if (picked.id === 'yes' && inferredGroup) trackGroup(inferredGroup);
+        if (picked.id === 'yes' && inferredGroup) trackGroup(inferredGroup, key);
         if (picked.id === 'no') titles.add(input.mainProducts);
       }
       if (option.detail) {
@@ -908,7 +982,7 @@ export function assessProducts(
         }
         raw.push(detail);
         titles.add(detail);
-        if (!registerName(detail)) {
+        if (!registerName(detail, key)) {
           const count = titles.size;
           registerSegments(detail);
           if (titles.size === count) unresolved.add(comparisonKey(detail));
@@ -921,7 +995,7 @@ export function assessProducts(
           out.configurationError = true;
           return out;
         }
-        trackProduct(p);
+        trackProduct(p, key);
         titles.add(p.name);
         raw.push(p.name);
         if (!p.groupId) unresolved.add(p.id);
@@ -934,12 +1008,12 @@ export function assessProducts(
               catalog.groups.find((g) => comparisonKey(g.name) === name);
             if (registered) {
               titles.add(registered.name);
-              if (!registerName(registered.name)) unresolved.add(registered.id);
+              if (!registerName(registered.name, key)) unresolved.add(registered.id);
             }
           }
         } else {
           titles.add(option.label);
-          if (!registerName(option.label)) unresolved.add(option.id);
+          if (!registerName(option.label, key)) unresolved.add(option.id);
         }
       }
       selected.add(key + '/' + option.id);
@@ -1004,13 +1078,17 @@ export function assessProducts(
     if (applied || exceptions.length)
       out.evidence.push({ pgId, ruleId: rule.id, revision: rule.revision, expressions, exceptions, applied });
     if (!applied) continue;
-    if (rule.question) {
-      const key = questionId(rule.question, input);
-      if (!responses.has(key)) continue;
-      out.matched.push(rule.id);
-      if (!rule.disallow.some((x) => selected.has(key + '/' + x))) continue;
-    } else out.matched.push(rule.id);
-    out.blocked.push({ pgId, channels: rule.channels, ruleId: rule.id, revision: rule.revision });
+    const question = q ? questionId(q, input) : sources.get(rule.target + '/' + rule.targetId);
+    if (q && (!question || !responses.has(question))) continue;
+    out.matched.push(rule.id);
+    if (q && !rule.disallow.some((x) => selected.has(question + '/' + x))) continue;
+    out.blocked.push({
+      pgId,
+      channels: rule.channels,
+      ruleId: rule.id,
+      revision: rule.revision,
+      ...(question && { questionId: question }),
+    });
   }
   return out;
 }
