@@ -93,7 +93,13 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     expect(sample('의류, 커피ㆍ우유').questions[0].prompt).toBe('‘커피ㆍ우유’도 ‘의류’에 해당하나요?');
     expect(sample('의류, 상담 서비스').entry).toBe('답변 확인 필요');
     expect(sample('바지, 상담 서비스').channels.instant).toBe('상담만 가능');
-    expect(sample('바지, 상담은 전화로').channels.instant).toBe('후보 유지');
+    for (const note of ['상담은 전화로', '문의 바랍니다', '상담 후 결제', '카톡 문의']) {
+      expect(sample('바지, ' + note).channels.instant).toBe('후보 유지');
+      expect(sample('의류, ' + note).questions).toEqual([]);
+    }
+    for (const item of ['상담 1회권', '상담 60분', '상담 시간권']) {
+      expect(sample('의류, ' + item).entry).toBe('답변 확인 필요');
+    }
   });
   it('직접 고른 예시와 한 미등록 품목은 확인 답에 따라 구분하고 PG 제한은 계속 적용한다', () => {
     const run = (productAnswers?: ProductFacts['productAnswers'], rules: EligibilityRule[] = []) =>

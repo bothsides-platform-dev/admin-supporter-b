@@ -437,6 +437,9 @@ function hits(q: QuestionDefinition, text: string) {
 // Avoid matching a shorter catalog name (학, 약, 컴퓨터공학) inside a noun.
 // A suffix like 약과 can also be the end of a longer item plus 과 (치약과).
 const nounEnding = /(?:학과|결과|외과|내과|산부인과)$/u;
+// Preserve compound food names while treating 과 in '치약과' and '원단과' as a conjunction.
+const foodNoun =
+  /(?:^|수제|전통|모둠|모듬|꿀|찹쌀|개성|한입|미니|믹스|매일)(?:약과|한과|견과|빙과|청과|정과)$/u;
 const ambiguousEnding = /(?:약과|한과|견과|안과|단과|성과)$/u;
 // Every replacement is one UTF-16 unit. Split by these offsets in the original
 // input so an unsplit name, its question and the buyer's answer keep their spelling.
@@ -447,9 +450,23 @@ const listPunctuation = (value: string) =>
     .replace(/[／∕⁄]/gu, '/')
     .replace(/＆/gu, '&')
     .replace(/＋/gu, '+');
-// '상담 서비스' and '상담권' can be the product. Ignore contact instructions only.
-const contactNote =
-  /^(?:문의|상담(?:\s*문의)?|연락처)(?:$|\s*(?:[은는:：0-9]|사항|시간|전화|가능|번호|방법|채널|(?:해\s*)?주세요|카톡|카카오톡))/u;
+// Contact instructions are free-form. Match terms that describe a sale.
+// An exact catalog entry takes priority even when it resembles a contact note.
+const contactPrefix =
+  /^(?:(?:전화|유선|문자|카톡|카카오톡|메일|이메일|온라인)(?:으로|로)?)?(문의|연락처|상담)/u;
+function contactNote(key: string) {
+  const prefix = contactPrefix.exec(key);
+  if (!prefix) return false;
+  const rest = key.slice(prefix[0].length);
+  const offer =
+    /^(?:서비스|센터$|프로그램|소프트웨어|솔루션|시스템|앱|패키지|구독|강의|[사원]?교육|이용료|요금|쿠폰|(?:이용|시간|전화|예약|정기|수강)?권)/u;
+  if (offer.test(rest)) return false;
+  if (prefix[1] !== '상담') return true;
+  // '상담 1회 60분' describes a purchase. '상담 24시간 가능' describes availability.
+  const price = /^(?:료|비)(?:결제|납부)?$/u;
+  const unit = /^(?:\d+(?:회|분|시간|개월|원))+(?:$|권|이용|상품|패키지|상담|구독|정액)/u;
+  return !price.test(rest) && !unit.test(rest);
+}
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
@@ -514,14 +531,20 @@ function splitProductList(
       continue;
     if ((token === '과' || token === '와') && /[가-힣]/.test(prev)) {
       const hasFinal = (prev.charCodeAt(0) - 0xac00) % 28 !== 0;
-      if (hasFinal !== (token === '과')) continue;
+      if (token === '와' && hasFinal) continue;
       const noun = comparisonKey(
         text
           .slice(0, i + 1)
           .split(/[\s,·+&/]/u)
           .at(-1)!,
       );
-      const keepNoun = knownNames.has(noun) || selected?.has(noun) || nounEnding.test(noun);
+      // After a vowel the conjunction is 와, so 과 belongs to the noun (사과).
+      const keepNoun =
+        (token === '과' && !hasFinal) ||
+        knownNames.has(noun) ||
+        selected?.has(noun) ||
+        nounEnding.test(noun) ||
+        foodNoun.test(noun);
       if (keepNoun || ambiguousEnding.test(noun)) {
         // Keep '학과 강의' together. A standalone restricted '술' still needs
         // confirmation, even after a noun ending in 과.
@@ -783,7 +806,7 @@ export function assessProducts(
         !meaningful(name) ||
         genericChat(name) ||
         hits(templates.chat, name).matched ||
-        (!knownNames.has(key) && contactNote.test(name)) ||
+        (!knownNames.has(key) && contactNote(key)) ||
         /^(?:주문은|배송은|무료\s*(?:추첨|증정|배송))|판매하지\s*않|판매\s*안\s*함/u.test(name) ||
         templates.chat.exceptions.some((phrase) => comparisonKey(name).includes(comparisonKey(phrase)))
       )
