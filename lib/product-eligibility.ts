@@ -529,6 +529,37 @@ function catalogInterior(text: string, names: string[]) {
   }
   return (index: number) => positions.size > 0 && positions.has(compact(text.slice(0, index)).length);
 }
+// Product parsing preserves prices, parentheses and ++ inside names. Here
+// we only need to know whether *all* the text consists of contact instructions.
+// A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
+function onlyContactInstructions(source: string, names: string[], registered: (value: string) => boolean) {
+  const text = listPunctuation(source).replace(/[（(［\[【）)］\]】;；|｜]/gu, '\n');
+  const insideName = catalogInterior(text, names);
+  const starts = [0];
+  let itemStart = 0;
+  // Retain every possible end of a complete instruction. A greedy split
+  // after '전화 상담' would leave '환영' in '전화 상담 환영 (문자 문의)'.
+  const covered = (end: number, itemEnd: boolean) =>
+    starts.some((start) => {
+      const part = text.slice(start, end);
+      // Ignore a standalone '기타' or '서비스', never a word in '상담 서비스'.
+      if (itemEnd && start === itemStart && !meaningful(part)) return true;
+      return contactNote(part) && !registered(part) && !hits(templates.chat, part).matched;
+    });
+  const boundaries = /[,·+&/\n]|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
+  for (const match of text.matchAll(boundaries)) {
+    const { index } = match;
+    if (insideName(index)) continue;
+    const next = index + match[0].length;
+    const itemEnd = match[0] === '\n' || match[0].trim() !== '';
+    // A registered service takes precedence even in '문자/전화 상담'.
+    if (itemEnd && registered(text.slice(itemStart, index))) return false;
+    if (covered(index, itemEnd)) starts.unshift(next);
+    if (itemEnd) itemStart = next;
+  }
+  return !registered(text.slice(itemStart)) && covered(text.length, true);
+}
+
 function splitProductList(
   source: string,
   text: string,
@@ -736,31 +767,12 @@ export function assessProducts(
   const manualExamples = manual ? unambiguousExamples(manual, catalog.products) : undefined;
   // A contact instruction alone cannot answer what the customer pays for.
   // Preserve registered services and examples such as '전화 상담'.
-  const describesSale = (text: string) => {
-    if (!meaningful(text)) return false;
-    const registered = (key: string) => knownNames.has(key) || manualExamples?.unique.has(key);
-    if (registered(comparisonKey(text))) return true;
-    // Product parsing preserves parentheses, prices and ++ inside a name.
-    // Here we only ask whether the entire input consists of instructions.
-    const textForNotes = listPunctuation(text).replace(/[（(［\[【）)］\]】]/gu, ' ');
-    const instruction = (value: string) =>
-      !meaningful(value) || (contactNote(value) && !hits(templates.chat, value).matched);
-    if (!/[,·+&/\n]|[와과및]\s/u.test(textForNotes)) return !instruction(textForNotes);
-    const insideName = catalogInterior(textForNotes, catalogNames);
-    const named = (part: string) => meaningful(part) && registered(comparisonKey(part));
-    let partStart = 0;
-    let noteStart = 0;
-    for (const { index } of textForNotes.matchAll(/[,·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
-      if (insideName(index)) continue;
-      // A registered service wins even within a note such as '문자/전화 상담'.
-      if (named(textForNotes.slice(partStart, index))) return true;
-      partStart = index + 1;
-      // Keep an incomplete fragment until it forms a full instruction.
-      // The slash in 전화/카톡 문의 or a plus in an email can belong to it.
-      if (instruction(textForNotes.slice(noteStart, index))) noteStart = partStart;
-    }
-    return named(textForNotes.slice(partStart)) || !instruction(textForNotes.slice(noteStart));
+  const registered = (value: string) => {
+    const key = comparisonKey(value);
+    return meaningful(value) && (knownNames.has(key) || manualExamples?.unique.has(key) === true);
   };
+  const describesSale = (text: string) =>
+    meaningful(text) && (registered(text) || !onlyContactInstructions(text, catalogNames, registered));
   const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
   const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));
   if (needsName) {
