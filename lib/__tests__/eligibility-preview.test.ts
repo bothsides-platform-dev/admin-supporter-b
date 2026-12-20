@@ -81,6 +81,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       '의류‧술',
       '의류、술',
       '의류／술',
+      '의류, 상담 술',
     ]) {
       expect(sample(text).entry).toBe('답변 확인 필요');
     }
@@ -93,13 +94,42 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     expect(sample('의류, 커피ㆍ우유').questions[0].prompt).toBe('‘커피ㆍ우유’도 ‘의류’에 해당하나요?');
     expect(sample('의류, 상담 서비스').entry).toBe('답변 확인 필요');
     expect(sample('바지, 상담 서비스').channels.instant).toBe('상담만 가능');
-    for (const note of ['상담은 전화로', '문의 바랍니다', '상담 후 결제', '카톡 문의']) {
+    for (const note of [
+      '상담은 전화로',
+      '문의 바랍니다',
+      '상담 후 결제',
+      '카톡 문의',
+      '상담 24시간',
+      '대량 구매 문의 환영',
+    ]) {
       expect(sample('바지, ' + note).channels.instant).toBe('후보 유지');
       expect(sample('의류, ' + note).questions).toEqual([]);
     }
-    for (const item of ['상담 1회권', '상담 60분', '상담 시간권']) {
+    for (const item of [
+      '상담 1회권',
+      '상담 60분',
+      '상담 시간권',
+      '상담 플랫폼',
+      '전화상담 대행',
+      '문의 게시판 솔루션',
+      '상담 1회 5만원',
+    ]) {
       expect(sample('의류, ' + item).entry).toBe('답변 확인 필요');
     }
+  });
+  it('직접 고른 상품에만 등록된 연락 표현도 판매 품목으로 확인한다', () => {
+    const sample = previewRoutes({
+      rows,
+      pgId,
+      day: '2026-12-20',
+      policies: [],
+      facts: { mainProducts: '전화 상담, 바지', productId },
+      catalog: {
+        ...catalog,
+        products: [{ ...catalog.products[0], name: '심리 서비스', keywords: ['전화 상담'] }],
+      },
+    });
+    expect(sample.questions.map((q) => q.prompt)).toEqual(['‘바지’도 ‘심리 서비스’에 해당하나요?']);
   });
   it('직접 고른 예시와 한 미등록 품목은 확인 답에 따라 구분하고 PG 제한은 계속 적용한다', () => {
     const run = (productAnswers?: ProductFacts['productAnswers'], rules: EligibilityRule[] = []) =>
