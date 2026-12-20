@@ -434,11 +434,22 @@ function hits(q: QuestionDefinition, text: string) {
   return { required, matched: required.length > 0 || q.triggers.some(has) };
 }
 
-// These endings stay part of the noun even if a shorter catalog name (학, 약,
-// 컴퓨터공학) happens to precede 과.
-const ambiguousNoun = /(?:약과|한과|견과|안과|학과|단과|성과|결과|외과|내과|산부인과)$/u;
-// Match variants only while parsing lists. Keep the buyer's wording and question IDs intact.
-const listPunctuation = (value: string) => value.replace(/[\u318D\u119E\u30FB\uFF65]/gu, '·');
+// Avoid matching a shorter catalog name (학, 약, 컴퓨터공학) inside a noun.
+// A suffix like 약과 can also be the end of a longer item plus 과 (치약과).
+const nounEnding = /(?:학과|결과|외과|내과|산부인과)$/u;
+const ambiguousEnding = /(?:약과|한과|견과|안과|단과|성과)$/u;
+// Every replacement is one UTF-16 unit. Split by these offsets in the original
+// input so an unsplit name, its question and the buyer's answer keep their spelling.
+const listPunctuation = (value: string) =>
+  value
+    .replace(/[ㆍᆞ・･•‧∙⋅]/gu, '·')
+    .replace(/[，、､]/gu, ',')
+    .replace(/[／∕⁄]/gu, '/')
+    .replace(/＆/gu, '&')
+    .replace(/＋/gu, '+');
+// '상담 서비스' and '상담권' can be the product. Ignore contact instructions only.
+const contactNote =
+  /^(?:문의|상담(?:\s*문의)?|연락처)(?:$|\s*(?:[은는:：0-9]|사항|시간|전화|가능|번호|방법|채널|(?:해\s*)?주세요|카톡|카카오톡))/u;
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
@@ -455,7 +466,7 @@ function catalogInterior(text: string, names: string[]) {
   const source = compact(text);
   const positions = new Set<number>();
   for (const raw of names) {
-    if (!/[,，·+&/]|[와과및]\s/u.test(raw)) continue;
+    if (!/[,·+&/]|[와과및]\s/u.test(raw)) continue;
     const name = compact(raw);
     if (name.length < 3) continue;
     for (let at = source.indexOf(name); at >= 0; at = source.indexOf(name, at + 1)) {
@@ -465,6 +476,7 @@ function catalogInterior(text: string, names: string[]) {
   return (index: number) => positions.size > 0 && positions.has(compact(text.slice(0, index)).length);
 }
 function splitProductList(
+  source: string,
   text: string,
   {
     names,
@@ -481,7 +493,7 @@ function splitProductList(
   const insideName = catalogInterior(text, names);
   const cuts: { index: number; token: string }[] = [];
   let depth = 0;
-  for (const match of text.matchAll(/[（(［\[【）)］\]】,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
+  for (const match of text.matchAll(/[（(［\[【）)］\]】,·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
     const token = match[0];
     if ('（(［[【'.includes(token)) {
       depth++;
@@ -496,28 +508,36 @@ function splitProductList(
     if (insideName(i)) continue;
     const prev = text[i - 1] ?? '';
     const next = text[i + 1] ?? '';
-    if (',，'.includes(token) && /\p{N}/u.test(prev) && /\p{N}/u.test(next)) continue;
+    if (token === ',' && /\p{N}/u.test(prev) && /\p{N}/u.test(next)) continue;
     if (token === '+' && (prev === '+' || next === '+' || (/\p{N}/u.test(prev) && /\s/.test(next)))) continue;
     if (token === '/' && /(?:^|\s)a\s*$/i.test(text.slice(0, i)) && /^\s*s\b/i.test(text.slice(i + 1)))
       continue;
     if ((token === '과' || token === '와') && /[가-힣]/.test(prev)) {
       const hasFinal = (prev.charCodeAt(0) - 0xac00) % 28 !== 0;
       if (hasFinal !== (token === '과')) continue;
-      const noun = text
-        .slice(0, i + 1)
-        .split(/[\s,，·+&/]/u)
-        .at(-1)!;
-      if (knownNames.has(comparisonKey(noun))) continue;
-      if (ambiguousNoun.test(noun)) {
-        // '학과 강의' is a noun phrase. In '치약과 술', however, the separate
-        // restricted item still needs confirmation before a decision.
+      const noun = comparisonKey(
+        text
+          .slice(0, i + 1)
+          .split(/[\s,·+&/]/u)
+          .at(-1)!,
+      );
+      const keepNoun = knownNames.has(noun) || selected?.has(noun) || nounEnding.test(noun);
+      if (keepNoun || ambiguousEnding.test(noun)) {
+        // Keep '학과 강의' together. A standalone restricted '술' still needs
+        // confirmation, even after a noun ending in 과.
         const right = text
           .slice(i + 1)
-          .split(/[,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/u, 1)[0]
+          .split(/[,·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/u, 1)[0]
           .trim();
         const key = comparisonKey(listItemName(right, knownNames));
         // Longer restricted product names already have a confirmation path.
         if (key.length !== 1 || !restricted.has(key)) continue;
+        // Split at the space in '약과 술', never infer a sale of '약'.
+        // In '치약과 술' and '원단과 술', 과 is the conjunction.
+        if (keepNoun || noun.length === 2) {
+          cuts.push({ index: i + 1, token: ' ' });
+          continue;
+        }
       }
     }
     cuts.push({ index: i, token });
@@ -526,8 +546,8 @@ function splitProductList(
   let start = 0;
   const named = (key: string) => knownNames.has(key) || selected?.has(key);
   for (const [pos, { index, token }] of cuts.entries()) {
-    const left = text.slice(start, index).trim();
-    const right = text.slice(index + 1, cuts[pos + 1]?.index).trim();
+    const left = source.slice(start, index).trim();
+    const right = source.slice(index + 1, cuts[pos + 1]?.index).trim();
     const a = comparisonKey(listItemName(left, knownNames));
     const b = comparisonKey(listItemName(right, knownNames));
     if (token === '와' || token === '과' || token === '·' || token === '+') {
@@ -553,7 +573,7 @@ function splitProductList(
     if (left) parts.push(left);
     start = index + 1;
   }
-  const last = text.slice(start).trim();
+  const last = source.slice(start).trim();
   if (last) parts.push(last);
   return parts;
 }
@@ -743,13 +763,12 @@ export function assessProducts(
   const listedBlackGroups = new Map<string, QuestionDefinition>();
   const registerSegments = (source: string) => {
     const text = listPunctuation(source);
-    // Compound catalog names can themselves contain punctuation.
-    if (knownNames.has(comparisonKey(text)) || !/[,，·+&/\n]|[와과및]\s/u.test(text)) return;
+    if (!/[,·+&/\n]|[와과및]\s/u.test(text) || knownNames.has(comparisonKey(text))) return;
     const examples =
       original?.groupId && input.productOrigin === 'manual' && source === input.mainProducts
         ? unambiguousExamples(original, catalog.products)
         : undefined;
-    const segments = splitProductList(text, {
+    const segments = splitProductList(source, text, {
       names: catalogNames,
       knownNames,
       restricted: restrictedNames,
@@ -759,17 +778,16 @@ export function assessProducts(
     const items = new Map<string, string>();
     for (const segment of segments) {
       const name = listItemName(segment, knownNames);
+      const key = comparisonKey(name);
       if (
         !meaningful(name) ||
         genericChat(name) ||
         hits(templates.chat, name).matched ||
-        /^(?:문의|연락처|상담|주문은|배송은|무료\s*(?:추첨|증정|배송))|판매하지\s*않|판매\s*안\s*함/u.test(
-          name,
-        ) ||
+        (!knownNames.has(key) && contactNote.test(name)) ||
+        /^(?:주문은|배송은|무료\s*(?:추첨|증정|배송))|판매하지\s*않|판매\s*안\s*함/u.test(name) ||
         templates.chat.exceptions.some((phrase) => comparisonKey(name).includes(comparisonKey(phrase)))
       )
         continue;
-      const key = comparisonKey(name);
       if (!items.has(key)) items.set(key, name);
     }
     let explained = 0;

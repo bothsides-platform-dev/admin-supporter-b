@@ -73,12 +73,27 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
           products: [...catalog.products, { id: randomUUID(), name: '술', groupId: blocked }],
         },
       });
-    for (const text of ['의류ㆍ술', '의류・제한 업종', '치약과 술']) {
+    for (const text of [
+      '의류ㆍ술',
+      '의류・제한 업종',
+      '치약과 술',
+      '의류•술',
+      '의류‧술',
+      '의류、술',
+      '의류／술',
+    ]) {
       expect(sample(text).entry).toBe('답변 확인 필요');
     }
     for (const text of ['바지, 바지', '바지, 기타', '바지, 문의는 전화로']) {
       expect(sample(text).channels.instant).toBe('후보 유지');
     }
+  });
+  it('상담 상품을 추가 품목으로 보고 구매사가 적은 구분 기호를 질문에 그대로 표시한다', () => {
+    const sample = (mainProducts: string) => preview([], { mainProducts, productId });
+    expect(sample('의류, 커피ㆍ우유').questions[0].prompt).toBe('‘커피ㆍ우유’도 ‘의류’에 해당하나요?');
+    expect(sample('의류, 상담 서비스').entry).toBe('답변 확인 필요');
+    expect(sample('바지, 상담 서비스').channels.instant).toBe('상담만 가능');
+    expect(sample('바지, 상담은 전화로').channels.instant).toBe('후보 유지');
   });
   it('직접 고른 예시와 한 미등록 품목은 확인 답에 따라 구분하고 PG 제한은 계속 적용한다', () => {
     const run = (productAnswers?: ProductFacts['productAnswers'], rules: EligibilityRule[] = []) =>
