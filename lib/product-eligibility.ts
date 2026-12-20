@@ -523,8 +523,19 @@ const offerNotice =
   /^(?:무료(?:추첨|증정)|(?:전국)?무료배송)(?:(?:행사|이벤트)(?:중|진행중)?)?(?:입니다|이에요|예요)?$/u;
 const deliveryNotice =
   /^배송은(?:무료|착불|택배로?|\d+일(?:이내)?(?:소요(?:됩니다|돼요)?)?)(?:입니다|이에요|예요)?$/u;
+// Match a heading in full. ‘배송 안내 문자 발송’ is an actual service.
+const noticeHeading =
+  /^(?:(?:상품|판매|주문|배송|결제|이용)(?:관련)?)?(?:안내|공지|알림|참고|유의|주의)(?:사항)?$/u;
 const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다|고있(?:어요|습니다))?$|판매안함$/u;
 const exceptFor = /(?:(?:이외에?|외에|말고|빼고)는?|이?외의?\s*(?:상품|제품|품목)(?:은|을)?)$/u;
+// A spaced dash separates an item or heading from a denial. Treat it like
+// a comma only there, keeping offsets into the buyer's original spelling.
+function separateDenials(text: string) {
+  return text.replace(/(?<=\s)[-–—](?=\s)/gu, (dash, index: number) => {
+    const next = text.slice(index + 1).split(/[,·+&/\n]|\s(?:[-–—]|및)\s/u, 1)[0];
+    return noSale.test(comparisonKey(next)) ? ',' : dash;
+  });
+}
 type NoticeCatalog = {
   names: string[];
   registered: ReadonlySet<string>;
@@ -557,8 +568,6 @@ function saleStatement(text: string, { registered, products }: NoticeCatalog): {
   }
   // Do not swallow an affirmative clause, e.g. ‘의류만 팔고 술은 판매하지 않습니다’.
   if (/(?:판매(?!용)|제공|취급|팝니다|팔(?:고|며|아요))/u.test(comparisonKey(subject))) return;
-  const prefix = subject.split(/\s+[-–—]\s+/u, 2);
-  if (prefix.length === 2 && meaningful(prefix[0]) && !contactNote(prefix[0])) return { item: prefix[0] };
   // In ‘의류 술은 판매하지 않아요’ retain a separately registered
   // item, without splitting a multi-word subject such as ‘수제 케이크’.
   const noun = subject.replace(/[은는]$/u, '');
@@ -604,7 +613,7 @@ function catalogInterior(text: string, names: string[]) {
 // A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
 function onlyNotices(source: string, catalog: NoticeCatalog) {
   const { names, registered } = catalog;
-  const text = listPunctuation(source);
+  const text = separateDenials(listPunctuation(source));
   const insideName = catalogInterior(text, names);
   const starts = [0];
   let itemStart = 0;
@@ -634,7 +643,10 @@ function onlyNotices(source: string, catalog: NoticeCatalog) {
       }
       // A negation cannot span a list boundary: ‘의류, 술은 판매하지 않아요’.
       const statement = start >= itemStart ? saleStatement(part, catalog) : undefined;
-      const notice = contactNote(part) || (statement && !statement.item);
+      const notice =
+        contactNote(part) ||
+        (statement && !statement.item) ||
+        (itemEnd && start === itemStart && noticeHeading.test(comparisonKey(part)));
       return notice && !registered.has(comparisonKey(part)) && !hits(templates.chat, part).matched;
     });
   const boundaries =
@@ -1051,7 +1063,9 @@ export function assessProducts(
   const productsToConfirm = new Set<string>();
   const groupsToConfirm = new Map<string, QuestionDefinition>();
   const registerSegments = (source: string, origin: 'main' | 'detail') => {
-    let text = listPunctuation(source);
+    const originalList = listPunctuation(source);
+    let text = separateDenials(originalList);
+    const separated = originalList !== text;
     if (knownNames.has(comparisonKey(text))) return;
     // A single item with placeholders such as '전화 상담 | 미정' still
     // identifies that item. Leave ordinary descriptions with bars intact.
@@ -1069,7 +1083,7 @@ export function assessProducts(
       selected: examples?.unique,
     });
     // A direct listing outranks an indirect mention of the same product, in either order.
-    const items = new Map<string, { name: string; needsConfirmation: boolean }>();
+    const items = new Map<string, { name: string; needsConfirmation: boolean; extracted?: boolean }>();
     for (const segment of segments) {
       const rawName = listItemName(segment, knownNames);
       const item = !registered.has(comparisonKey(rawName))
@@ -1099,17 +1113,22 @@ export function assessProducts(
       )
         continue;
       if (!items.has(key) || items.get(key)?.needsConfirmation)
-        items.set(key, { name, needsConfirmation: false });
+        items.set(key, { name, needsConfirmation: false, extracted: !!item });
     }
     if (!items.size) return;
     let explained = 0;
     let unlisted = '';
-    for (const [key, { name, needsConfirmation }] of items) {
+    for (const [key, { name, needsConfirmation, extracted }] of items) {
       const product = catalog.products.find((p) => comparisonKey(p.name) === key);
       const group = catalog.groups.find((g) => comparisonKey(g.name) === key);
       // A note or a duplicate does not add another sale to the main input.
       // In an answer, the remaining item is itself the additional sale.
-      if (origin === 'main' && items.size === 1 && !product && !group && !rawHits.matched) continue;
+      if (origin === 'main' && items.size === 1 && !product && !group && !rawHits.matched) {
+        // Save the stated item, not the entire notice, without adding a
+        // second industry to a single unregistered sale.
+        if (extracted || separated) titles.add(name);
+        continue;
+      }
       if (needsConfirmation) {
         if (items.size === 1) soleMention.set(source, key);
         // Let the existing selection question handle a guessed product. Its
