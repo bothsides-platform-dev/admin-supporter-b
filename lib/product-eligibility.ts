@@ -538,14 +538,12 @@ function splitProductList(
     restricted,
     restrictedIndustries,
     selected,
-    contactCheck = false,
   }: {
     names: string[];
     knownNames: Set<string>;
     restricted: Set<string>;
     restrictedIndustries: Set<string>;
     selected?: Set<string>;
-    contactCheck?: boolean;
   },
 ) {
   const insideName = catalogInterior(text, names);
@@ -629,9 +627,7 @@ function splitProductList(
     const right = source.slice(index + 1, cuts[pos + 1]?.index).trim();
     const a = comparisonKey(listItemName(left, knownNames));
     const b = comparisonKey(listItemName(right, knownNames));
-    // For an all-contact check, even a weak separator may separate two
-    // instructions. It must not turn an unknown compound into two sales.
-    if (!contactCheck && (token === '와' || token === '과' || token === '·' || token === '+')) {
+    if (token === '와' || token === '과' || token === '·' || token === '+') {
       const bothKnown = named(a) && named(b);
       const needsCheck = restricted.has(a) || restricted.has(b);
       const hasSelected = selected?.has(a) || (token !== '과' && selected?.has(b));
@@ -644,7 +640,6 @@ function splitProductList(
       if (!bothKnown && !needsCheck && !hasSelected && !paid && !listed) continue;
     }
     if (
-      !contactCheck &&
       '/&'.includes(token) &&
       !/\s/.test(text[index - 1] ?? '') &&
       !/\s/.test(text[index + 1] ?? '') &&
@@ -745,22 +740,26 @@ export function assessProducts(
     if (!meaningful(text)) return false;
     const registered = (key: string) => knownNames.has(key) || manualExamples?.unique.has(key);
     if (registered(comparisonKey(text))) return true;
-    const normalized = listPunctuation(text);
-    const parts = /[,·+&/\n]|[와과및]\s/u.test(normalized)
-      ? splitProductList(text, normalized, {
-          names: catalogNames,
-          knownNames,
-          selected: manualExamples?.unique,
-          restricted: new Set(),
-          restrictedIndustries: new Set(),
-          contactCheck: true,
-        })
-      : [text];
-    return parts.some(
-      (part) =>
-        meaningful(part) &&
-        (registered(comparisonKey(part)) || !contactNote(part) || hits(templates.chat, part).matched),
-    );
+    // Product parsing preserves parentheses, prices and ++ inside a name.
+    // Here we only ask whether the entire input consists of instructions.
+    const textForNotes = listPunctuation(text).replace(/[（(［\[【）)］\]】]/gu, ' ');
+    const instruction = (value: string) =>
+      !meaningful(value) || (contactNote(value) && !hits(templates.chat, value).matched);
+    if (!/[,·+&/\n]|[와과및]\s/u.test(textForNotes)) return !instruction(textForNotes);
+    const insideName = catalogInterior(textForNotes, catalogNames);
+    const named = (part: string) => meaningful(part) && registered(comparisonKey(part));
+    let partStart = 0;
+    let noteStart = 0;
+    for (const { index } of textForNotes.matchAll(/[,·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
+      if (insideName(index)) continue;
+      // A registered service wins even within a note such as '문자/전화 상담'.
+      if (named(textForNotes.slice(partStart, index))) return true;
+      partStart = index + 1;
+      // Keep an incomplete fragment until it forms a full instruction.
+      // The slash in 전화/카톡 문의 or a plus in an email can belong to it.
+      if (instruction(textForNotes.slice(noteStart, index))) noteStart = partStart;
+    }
+    return named(textForNotes.slice(partStart)) || !instruction(textForNotes.slice(noteStart));
   };
   const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
   const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));

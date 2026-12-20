@@ -64,6 +64,25 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       ),
     ).toEqual(['실제로 판매하는 상품이 ‘쇼핑몰’에 해당하나요?']);
   });
+  it.each([
+    '(카톡 문의, 문자 문의)',
+    '카톡 문의 ++ 문자 문의',
+    '전화 010-1234-5678+ 문자 문의',
+    '[카톡 문의／문자 문의]',
+  ])('여러 연락 방법만 적으면 가입과 정기결제 모두 결제 대상을 다시 묻는다 · %s', (detail) => {
+    const [chat] = preview([], { mainProducts: '채팅' }).questions;
+    const first = preview([], { mainProducts: detail });
+    expect(first.questions[0]?.prompt).toBe('고객이 결제하면 무엇을 받나요?');
+    const again = preview([], {
+      mainProducts: '채팅',
+      productAnswers: [{ questionId: chat.id, choices: [{ id: 'other', detail }] }],
+    });
+    expect(again.questions[0]?.error).toBeTruthy();
+    for (const result of [first, again]) {
+      expect(result.channels.signup).toBe('답변 확인 필요');
+      expect(result.channels.billing).toBe('답변 확인 필요');
+    }
+  });
   it('자동 선택한 제한 상품을 부정하고 확인된 다른 상품이 없으면 기본 상담만 남긴다', () => {
     const sample = (productAnswers?: ProductFacts['productAnswers']) =>
       previewRoutes({
