@@ -58,6 +58,28 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     });
     expect(result.evidence).toContain('의류 · 제외');
   });
+  it('가운뎃점 표기가 달라도 제한 품목을 확인하고 반복·문의 문구를 별도 상품으로 세지 않는다', () => {
+    const blocked = randomUUID();
+    const sample = (mainProducts: string) =>
+      previewRoutes({
+        rows,
+        pgId,
+        day: '2026-12-20',
+        policies: [],
+        facts: { mainProducts, productId },
+        catalog: {
+          ...catalog,
+          groups: [...catalog.groups, { id: blocked, name: '제한 업종', black: true }],
+          products: [...catalog.products, { id: randomUUID(), name: '술', groupId: blocked }],
+        },
+      });
+    for (const text of ['의류ㆍ술', '의류・제한 업종', '치약과 술']) {
+      expect(sample(text).entry).toBe('답변 확인 필요');
+    }
+    for (const text of ['바지, 바지', '바지, 기타', '바지, 문의는 전화로']) {
+      expect(sample(text).channels.instant).toBe('후보 유지');
+    }
+  });
   it('직접 고른 예시와 한 미등록 품목은 확인 답에 따라 구분하고 PG 제한은 계속 적용한다', () => {
     const run = (productAnswers?: ProductFacts['productAnswers'], rules: EligibilityRule[] = []) =>
       previewRoutes({

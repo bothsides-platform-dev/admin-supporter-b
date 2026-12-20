@@ -437,6 +437,8 @@ function hits(q: QuestionDefinition, text: string) {
 // These endings stay part of the noun even if a shorter catalog name (학, 약,
 // 컴퓨터공학) happens to precede 과.
 const ambiguousNoun = /(?:약과|한과|견과|안과|학과|단과|성과|결과|외과|내과|산부인과)$/u;
+// Match variants only while parsing lists. Keep the buyer's wording and question IDs intact.
+const listPunctuation = (value: string) => value.replace(/[\u318D\u119E\u30FB\uFF65]/gu, '·');
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
@@ -505,7 +507,18 @@ function splitProductList(
         .slice(0, i + 1)
         .split(/[\s,，·+&/]/u)
         .at(-1)!;
-      if (ambiguousNoun.test(noun) || knownNames.has(comparisonKey(noun))) continue;
+      if (knownNames.has(comparisonKey(noun))) continue;
+      if (ambiguousNoun.test(noun)) {
+        // '학과 강의' is a noun phrase. In '치약과 술', however, the separate
+        // restricted item still needs confirmation before a decision.
+        const right = text
+          .slice(i + 1)
+          .split(/[,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/u, 1)[0]
+          .trim();
+        const key = comparisonKey(listItemName(right, knownNames));
+        // Longer restricted product names already have a confirmation path.
+        if (key.length !== 1 || !restricted.has(key)) continue;
+      }
     }
     cuts.push({ index: i, token });
   }
@@ -710,7 +723,7 @@ export function assessProducts(
   for (const value of raw) if (!genericChat(value)) registerName(value);
   // A conjunction can name two different products even when the search UI
   // selected just one. Match complete segments, never arbitrary substrings.
-  const catalogNames = [...catalog.products, ...catalog.groups].map((p) => p.name);
+  const catalogNames = [...catalog.products, ...catalog.groups].map((p) => listPunctuation(p.name));
   const knownNames = new Set(catalogNames.map(comparisonKey));
   const restrictedGroups = new Set(catalog.groups.filter((g) => g.black).map((g) => g.id));
   const restrictedProducts = new Set<string>();
@@ -728,11 +741,12 @@ export function assessProducts(
   );
   const listedBlackProducts = new Set<string>();
   const listedBlackGroups = new Map<string, QuestionDefinition>();
-  const registerSegments = (text: string) => {
+  const registerSegments = (source: string) => {
+    const text = listPunctuation(source);
     // Compound catalog names can themselves contain punctuation.
     if (knownNames.has(comparisonKey(text)) || !/[,，·+&/\n]|[와과및]\s/u.test(text)) return;
     const examples =
-      original?.groupId && input.productOrigin === 'manual' && text === input.mainProducts
+      original?.groupId && input.productOrigin === 'manual' && source === input.mainProducts
         ? unambiguousExamples(original, catalog.products)
         : undefined;
     const segments = splitProductList(text, {
@@ -742,9 +756,7 @@ export function assessProducts(
       selected: examples?.unique,
     });
     if (segments.length < 2) return;
-    const items = new Set<string>();
-    let explained = 0;
-    let unlisted = '';
+    const items = new Map<string, string>();
     for (const segment of segments) {
       const name = listItemName(segment, knownNames);
       if (
@@ -758,10 +770,15 @@ export function assessProducts(
       )
         continue;
       const key = comparisonKey(name);
-      if (items.has(key)) continue;
-      items.add(key);
+      if (!items.has(key)) items.set(key, name);
+    }
+    let explained = 0;
+    let unlisted = '';
+    for (const [key, name] of items) {
       const product = catalog.products.find((p) => comparisonKey(p.name) === key);
       const group = catalog.groups.find((g) => comparisonKey(g.name) === key);
+      // Duplicates and notes alone cannot turn a single item into a mixed sale.
+      if (items.size === 1 && !product && !group && !rawHits.matched) continue;
       // A listed name still needs confirmation. Keep exact matches even when
       // a product is too short for substring matching or only the group exists.
       if (product?.groupId && groups.get(product.groupId)?.black) {
