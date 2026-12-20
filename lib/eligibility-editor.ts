@@ -227,10 +227,13 @@ export function releaseProblem(
   }
   for (const which of ['restricted', 'normal'] as const) {
     const result = checkSample(draft, pgId, catalog, draft[which]);
+    if (result.questions.length) {
+      const label = which === 'restricted' ? '불가 예문' : '정상 예문';
+      return '‘적용 전후 확인’에서 ' + label + '의 판매 상품을 확인하고 남은 질문에 답해 주세요.';
+    }
     if (
       result.configurationError ||
       result.error ||
-      result.questions.length ||
       result.black ||
       !!result.blocked.length !== (which === 'restricted')
     ) {

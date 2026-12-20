@@ -496,21 +496,13 @@ function contactNote(name: string) {
 function subjectToConfirm(name: string, restricted: Set<string>, knownNames: Set<string>) {
   if (!restricted.size) return;
   const text = basic(name).replace(/[:()]/gu, ' ').trim();
-  if (!/(?:문의|상담|연락처|@|\d|외에|말고|빼고)/u.test(text)) return;
+  if (!/(?:문의|상담|연락처|@|\d)/u.test(text)) return;
   const subject = (part: string) => {
     const key = comparisonKey(part);
     if (knownNames.has(key)) return restricted.has(key) ? key : undefined;
     const bare = key.replace(/[은는도]$/u, '');
     if (bare && restricted.has(bare)) return bare;
   };
-  // ‘술 외에는 판매하지 않아요’ declares a sale of 술. Ask about
-  // the complete subject, just as for an ambiguous contact mention.
-  const key = comparisonKey(text);
-  const denial = noSale.exec(key);
-  if (denial) {
-    const before = key.slice(0, denial.index);
-    if (exceptFor.test(before)) return subject(before.replace(exceptFor, ''));
-  }
   const joined = /^([가-힣](?:은|는|도)?)(?:문의|상담)$/u.exec(text);
   if (joined) return subject(joined[1]);
   const words = text.split(/\s+/u);
@@ -532,18 +524,56 @@ const offerNotice =
 const deliveryNotice =
   /^배송은(?:무료|착불|택배로?|\d+일(?:이내)?(?:소요(?:됩니다|돼요)?)?)(?:입니다|이에요|예요)?$/u;
 const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다|고있(?:어요|습니다))?$|판매안함$/u;
+const exceptFor = /(?:(?:이외에?|외에|말고|빼고)는?|이?외의?\s*(?:상품|제품|품목)(?:은|을)?)$/u;
+type NoticeCatalog = {
+  names: string[];
+  registered: ReadonlySet<string>;
+  products: Catalog['products'];
+};
 
-const exceptFor = /(?:외에|말고|빼고)는?$/u;
-
-// A denial describes what is missing. It cannot confirm the purchase on
-// its own or erase an affirmative sale earlier in the same phrase.
-function saleNotice(text: string) {
+// A complete notice can still identify a sale: ‘의류 외에는 판매하지
+// 않아요’ says the buyer sells 의류. Keep the original subject boundaries
+// so ‘해외에는’ cannot invent a product named 해.
+function saleStatement(text: string, { registered, products }: NoticeCatalog): { item?: string } | undefined {
   const key = comparisonKey(text);
-  if (deliveryNotice.test(key) || (key.includes('배송') && offerNotice.test(key))) return true;
+  if (deliveryNotice.test(key) || (key.includes('배송') && offerNotice.test(key))) return {};
   const denial = noSale.exec(key);
-  if (!denial || /[.!?。！？]\s*\S/u.test(text)) return false;
-  const subject = key.slice(0, denial.index);
-  return !exceptFor.test(subject) && !/(?:판매|제공|취급|팝니다|팔(?:고|며|아요))/u.test(subject);
+  if (!denial || /[.!?。！？]\s*\S/u.test(text)) return;
+  const phrase = text.replace(/\p{Cf}/gu, '');
+  const index = phrase.lastIndexOf(denial[0].startsWith('판매') ? '판매' : '채팅');
+  const subject = (index < 0 ? key.slice(0, denial.index) : phrase.slice(0, index)).trim();
+  const exception = exceptFor.exec(subject);
+  if (exception) {
+    const before = subject.slice(0, exception.index);
+    if (exception[0].startsWith('외') && /^[해국야실시교관역]$/u.test(before)) return {};
+    let item = before.trim();
+    // In ‘오이외에는’ the first 이 can belong to the catalog name.
+    if (item === before && exception[0].startsWith('이외') && registered.has(comparisonKey(item + '이')))
+      item += '이';
+    if (exception[0].startsWith('빼고') && !registered.has(comparisonKey(item)))
+      item = item.replace(/[을를]$/u, '').trim();
+    if (!item || /^(?:그|이|저|그것|이것|기타)$/u.test(item)) return {};
+    if (/\s$/u.test(before) || registered.has(comparisonKey(item))) return { item };
+  }
+  // Do not swallow an affirmative clause, e.g. ‘의류만 팔고 술은 판매하지 않습니다’.
+  if (/(?:판매(?!용)|제공|취급|팝니다|팔(?:고|며|아요))/u.test(comparisonKey(subject))) return;
+  const prefix = subject.split(/\s+[-–—]\s+/u, 2);
+  if (prefix.length === 2 && meaningful(prefix[0]) && !contactNote(prefix[0])) return { item: prefix[0] };
+  // In ‘의류 술은 판매하지 않아요’ retain a separately registered
+  // item, without splitting a multi-word subject such as ‘수제 케이크’.
+  const noun = subject.replace(/[은는]$/u, '');
+  // A keyword can mark the boundary of the *denied* item. It cannot
+  // select a product, add an industry or establish a restriction.
+  const isTerm = (key: string) =>
+    registered.has(key) || products.some((p) => p.keywords?.some((word) => comparisonKey(word) === key));
+  if (/\s/u.test(noun) && !isTerm(comparisonKey(noun))) {
+    for (const space of noun.matchAll(/\s+/gu)) {
+      const item = noun.slice(0, space.index);
+      if (registered.has(comparisonKey(item)) && isTerm(comparisonKey(noun.slice(space.index))))
+        return { item };
+    }
+  }
+  return {};
 }
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
@@ -572,7 +602,8 @@ function catalogInterior(text: string, names: string[]) {
 // Product parsing preserves prices, parentheses and ++ inside names. Here
 // we only need to know whether *all* the text consists of notices.
 // A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
-function onlyNotices(source: string, names: string[], registered: ReadonlySet<string>) {
+function onlyNotices(source: string, catalog: NoticeCatalog) {
+  const { names, registered } = catalog;
   const text = listPunctuation(source);
   const insideName = catalogInterior(text, names);
   const starts = [0];
@@ -602,11 +633,12 @@ function onlyNotices(source: string, names: string[], registered: ReadonlySet<st
         );
       }
       // A negation cannot span a list boundary: ‘의류, 술은 판매하지 않아요’.
-      const notice = contactNote(part) || (itemEnd && start >= itemStart && saleNotice(part));
+      const statement = start >= itemStart ? saleStatement(part, catalog) : undefined;
+      const notice = contactNote(part) || (statement && !statement.item);
       return notice && !registered.has(comparisonKey(part)) && !hits(templates.chat, part).matched;
     });
   const boundaries =
-    /[,·+&/\n;；]|([\p{Ps}\p{Pe}\p{Pi}\p{Pf}<>|｜])|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
+    /[,·+&/\n;；]|[.!?。！？](?=[가-힣])|([\p{Ps}\p{Pe}\p{Pi}\p{Pf}<>|｜])|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
   for (const match of text.matchAll(boundaries)) {
     const { index } = match;
     if (insideName(index)) continue;
@@ -842,8 +874,9 @@ export function assessProducts(
   // A notice alone cannot answer what the customer pays for.
   // Preserve registered services and examples such as '전화 상담'.
   const registered = manualExamples ? new Set([...knownNames, ...manualExamples.unique]) : knownNames;
+  const notices = { names: catalogNames, registered, products: catalog.products };
   const describesSale = (text: string) =>
-    meaningful(text) && (registered.has(comparisonKey(text)) || !onlyNotices(text, catalogNames, registered));
+    meaningful(text) && (registered.has(comparisonKey(text)) || !onlyNotices(text, notices));
   const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
   const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));
   if (needsName) {
@@ -1025,7 +1058,8 @@ export function assessProducts(
     if (/[|｜;；]/u.test(text) && text.split(/[|｜;；]/u).filter(meaningful).length === 1)
       text = text.replace(/[|｜;；]/gu, ',');
     const list = /[,·+&/\n]|[와과및]\s/u.test(text);
-    if (!list && !subjectToConfirm(text, restrictedNames, knownNames)) return;
+    if (!list && !saleStatement(text, notices)?.item && !subjectToConfirm(text, restrictedNames, knownNames))
+      return;
     const examples = original?.groupId && origin === 'main' ? manualExamples : undefined;
     const segments = splitProductList(source, text, {
       names: catalogNames,
@@ -1037,8 +1071,16 @@ export function assessProducts(
     // A direct listing outranks an indirect mention of the same product, in either order.
     const items = new Map<string, { name: string; needsConfirmation: boolean }>();
     for (const segment of segments) {
-      const name = listItemName(segment, knownNames);
+      const rawName = listItemName(segment, knownNames);
+      const item = !registered.has(comparisonKey(rawName))
+        ? saleStatement(rawName, notices)?.item
+        : undefined;
+      const name = item ?? rawName;
       const key = comparisonKey(name);
+      if (item && restrictedNames.has(key)) {
+        if (!items.has(key)) items.set(key, { name, needsConfirmation: true });
+        continue;
+      }
       if (!knownNames.has(key) && !examples?.unique.has(key)) {
         const subject = subjectToConfirm(name, restrictedNames, knownNames);
         if (subject) {
@@ -1049,7 +1091,12 @@ export function assessProducts(
         // instruction can be omitted, but 'ChatGPT 이용권' is still a sale.
         if (!describesSale(name) || offerNotice.test(key)) continue;
       }
-      if (segments.length < 2 || !meaningful(name) || genericChat(name) || hits(templates.chat, name).matched)
+      if (
+        (!item && segments.length < 2) ||
+        !meaningful(name) ||
+        genericChat(name) ||
+        hits(templates.chat, name).matched
+      )
         continue;
       if (!items.has(key) || items.get(key)?.needsConfirmation)
         items.set(key, { name, needsConfirmation: false });
@@ -1280,7 +1327,8 @@ export function assessProducts(
         }
         const repeated = hits(q, detail);
         if (repeated.matched) {
-          const choice = q.choices.find((c) => !c.detail && repeated.required.includes(c.id));
+          const mentioned = q.choices.filter((c) => !c.detail && repeated.required.includes(c.id));
+          const choice = mentioned.find((c) => !ids.has(c.id)) ?? mentioned[0];
           if (choice) {
             const guidance = ids.has(choice.id)
               ? '‘' + choice.label + '’ 보기를 이미 골랐어요.'

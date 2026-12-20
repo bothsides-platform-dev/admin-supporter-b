@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   sampleFacts,
   checkSample,
+  releaseProblem,
   emptyState,
   newDraft,
   type PgRow,
@@ -67,6 +68,13 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
   it('배송·부정 안내만 있을 때 미리 보기에서도 결제 대상을 확인한다', () => {
     for (const mainProducts of [
       '술은 판매하지 않고 있어요',
+      '그 외에는 판매하지 않아요',
+      '해외에는 판매하지 않습니다',
+      '술은 판매하지 않습니다. 배송은 2~3일 소요',
+      '술은 판매하지 않아요 카톡 문의',
+      '카톡 문의 술은 판매하지 않아요',
+      '유료 대화권은 판매하지 않아요. 주문은 전화로만 받습니다',
+      '술은 판매하지 않아요.배송은 무료',
       '무료 배송 이벤트 중',
       '배송은 무료, 카톡 문의',
     ]) {
@@ -76,8 +84,37 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       expect(sample.channels.billing).toBe('답변 확인 필요');
     }
   });
+  it('예전에 저장한 정상 예문에 안내만 있으면 필요한 답을 받고 다시 적용할 수 있다', () => {
+    const draft = newDraft(rule.id, '피규어', emptyState().profile);
+    draft.rule.channels = ['signup', 'billing'];
+    draft.review = 'block';
+    draft.coverage = 'admission';
+    draft.source = '심사 기준표';
+    draft.note = '제휴와 정기결제 가입 제외';
+    draft.confirmed = draft.rule.starts;
+    draft.restricted = { mainProducts: '피규어' };
+    const restricted = checkSample(draft, pgId, catalog, draft.restricted).questions[0];
+    draft.restricted.productAnswers = [{ questionId: restricted.id, choices: [{ id: 'yes' }] }];
+    for (const mainProducts of ['술은 판매하지 않습니다', '배송은 2~3일 소요']) {
+      draft.normal = { mainProducts };
+      expect(releaseProblem(draft, catalog, pgId, [])).toContain('‘적용 전후 확인’에서 정상 예문');
+      const question = checkSample(draft, pgId, catalog, draft.normal).questions[0];
+      draft.normal.productAnswers = [{ questionId: question.id, choices: [{ id: 'name', detail: '의류' }] }];
+      expect(releaseProblem(draft, catalog, pgId, [])).toBeUndefined();
+    }
+    draft.normal = { mainProducts: '의류, 그 외에는 판매하지 않아요' };
+    expect(releaseProblem(draft, catalog, pgId, [])).toBeUndefined();
+  });
   it('안내가 끝난 문장과 뒤에 실제 판매 품목이 이어지는 문장을 구분한다', () => {
     const notices = [
+      '그 외에는 판매하지 않아요',
+      '의류 외에는 판매하지 않아요',
+      '의류 말고는 판매 안 함',
+      '해외에는 판매하지 않습니다',
+      '국외에는 판매하지 않아요',
+      '판매용 술은 판매하지 않아요',
+      '술은 판매하지 않습니다. 배송은 2~3일 소요',
+      '술은 판매하지 않아요 카톡 문의',
       '배송은 2~3일 소요',
       '배송은 2~3일 소요됩니다',
       '무료 배송 이벤트 중',
