@@ -493,6 +493,8 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
   });
   it('질문과 예외에 따라 추천이 달라지고 미수신 PG의 후보 자격은 유지된다', () => {
     const draft = newDraft(rule.id, '피규어', emptyState().profile);
+    // Use the same fixed window as preview(), even after its fixture date has passed.
+    draft.rule.starts = rule.starts;
     draft.rule.channels = ['consult', 'signup'];
     const raw = { mainProducts: '피규어' };
     const questionId = checkSample(draft, pgId, catalog, raw).questions[0].id;
