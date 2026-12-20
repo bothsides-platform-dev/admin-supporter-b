@@ -3,6 +3,8 @@ import '@/instrumentation-client';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyState, newDraft, type State, type Revision } from '@/lib/eligibility-editor';
+import { useState } from 'react';
+import { Preview } from '../Preview';
 import { Directory, PgEditor } from '../Console';
 
 const save = vi.hoisted(() => vi.fn());
@@ -446,6 +448,106 @@ it('중지할 판본이 바뀌면 사유를 비운 이유를 알리고 새 사�
   input(/^중지 사유/, '새 판본 재확인');
   expect(screen.queryByText(/이전 중지 사유를 비웠어요/)).toBeNull();
   expect(screen.getByRole('button', { name: '적용을 중지해요' }).matches(':disabled')).toBe(false);
+});
+
+it('상품별 비교에서 검색한 제외 보기와 일반 보기, 예외를 해당 판본의 경로와 연결한다', () => {
+  const state = initial();
+  const item = newDraft(id, '채팅', state.profile);
+  item.rule.channels = ['signup'];
+  state.drafts = [item];
+  const current = structuredClone(item.rule);
+  const scheduled = {
+    ...structuredClone(current),
+    revision: 2,
+    starts: '2099-01-01',
+    channels: ['billing'] as const,
+    disallow: ['ai'],
+  };
+  current.ends = '2098-12-31';
+  state.published = [current, { ...scheduled, channels: [...scheduled.channels] }];
+  const pg = row(state);
+  render(<Directory rows={[pg]} catalog={catalog} products initialQuery="AI 대화" />);
+  const table = screen.getByRole('table');
+  expect(table.textContent).toContain('이 답만으로는 제외하지 않음 · AI와 대화하는 서비스');
+  expect(table.textContent).toContain('제외할 답 · AI와 대화하는 서비스');
+  expect(
+    screen.getByText('이 답만으로는 제외하지 않음 · AI와 대화하는 서비스').parentElement?.textContent,
+  ).toContain('제휴 가입');
+  expect(screen.getByText('제외할 답 · AI와 대화하는 서비스').parentElement?.textContent).toContain(
+    '정기결제',
+  );
+  const query = screen.getByRole('searchbox');
+  fireEvent.change(query, { target: { value: '유료 채팅 이용권' } });
+  expect(table.textContent).toContain('제외할 답 · 다른 사람과 대화할 때 쓰는 이용권이나 포인트');
+  fireEvent.change(query, { target: { value: '문의는 채팅으로' } });
+  expect(table.textContent).toContain('질문 생략 구절 · 문의는 채팅으로');
+  expect(table.textContent).not.toContain('제외할 답 ·');
+  fireEvent.change(query, { target: { value: '매우 다른 상품' } });
+  expect(table.textContent).toContain('미확인');
+  expect(table.textContent).not.toContain('제휴 가입');
+});
+it('초안만 바뀐 검색어에 현재 적용 중인 다른 경로를 붙이지 않는다', () => {
+  const s = liveState();
+  s.drafts[0].rule.title = '아직 검수할 상품';
+  render(<Directory rows={[row(s)]} catalog={catalog} products initialQuery="아직 검수할 상품" />);
+  expect(screen.getByRole('table').textContent).toContain('초안·원문만 일치');
+  expect(screen.getByRole('table').textContent).not.toContain('제휴 가입');
+});
+it('미리 보기에서 상품 선택 경위를 바꾸면 이전 답을 비우고 자동 분류를 정정할 수 있다', () => {
+  const state = initial();
+  const draft = state.drafts[0];
+  const product = { id: crypto.randomUUID(), name: '떡', groupId: crypto.randomUUID() };
+  draft.rule = {
+    ...draft.rule,
+    target: 'product',
+    targetId: product.id,
+    channels: ['consult'],
+    question: undefined,
+    disallow: [],
+  };
+  draft.normal = {
+    mainProducts: '떡 문의',
+    productId: product.id,
+    productOrigin: 'manual',
+    industryGroupId: product.groupId,
+  };
+  const pg = { ...row(state), id: crypto.randomUUID() };
+  const data = {
+    ...catalog,
+    products: [product],
+    groups: [{ id: product.groupId, name: '식품', black: false }],
+    defaults: [pg.id],
+    partners: [pg.id],
+    billing: [pg.id],
+    white: [product.groupId],
+    candidates: { [product.groupId]: [pg.id] },
+  };
+  function Sample() {
+    const [facts, setFacts] = useState(draft.normal);
+    return (
+      <Preview
+        draft={{ ...draft, normal: facts }}
+        pgId={pg.id}
+        rows={[pg]}
+        catalog={data}
+        sample="normal"
+        onChange={setFacts}
+      />
+    );
+  }
+  render(<Sample />);
+  const origin = screen.getByRole('combobox', { name: '정상 예문의 상품 선택 경위' });
+  expect((origin as HTMLSelectElement).value).toBe('manual');
+  for (const choice of ['auto', 'analysis', 'unknown']) {
+    fireEvent.change(origin, { target: { value: choice } });
+    expect(screen.getByText('실제로 판매하는 상품이 ‘떡’에 해당하나요?')).toBeTruthy();
+    const no = screen.getByRole('radio', { name: '아니요' });
+    expect((no as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(no);
+    expect(screen.getAllByText('상담만 가능').length).toBeGreaterThanOrEqual(3);
+  }
+  fireEvent.change(origin, { target: { value: 'manual' } });
+  expect(screen.queryByRole('radio', { name: '아니요' })).toBeNull();
 });
 
 it('보기에서 연결한 상품의 이름으로도 해당 PG의 제한을 찾는다', () => {

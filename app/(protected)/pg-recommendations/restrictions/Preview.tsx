@@ -3,6 +3,7 @@ import {
   channelNames,
   channels,
   kstDay,
+  productOriginSchema,
   type ProductFacts,
   type ProductAnswer,
   type PurchaserQuestion,
@@ -78,7 +79,7 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
         />
       </label>
       <label className="block">
-        직접 고른 상품
+        판정할 상품
         <select
           className={box}
           value={facts.productId ?? ''}
@@ -101,6 +102,27 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
           ))}
         </select>
       </label>
+      {facts.productId && (
+        <label className="block">
+          {sample === 'restricted' ? '제외 예문의 상품 선택 경위' : '정상 예문의 상품 선택 경위'}
+          <select
+            className={box}
+            value={facts.productOrigin ?? 'manual'}
+            onChange={(e) =>
+              onChange({
+                ...facts,
+                productOrigin: productOriginSchema.parse(e.target.value),
+                productAnswers: undefined,
+              })
+            }
+          >
+            <option value="manual">직접 선택</option>
+            <option value="auto">자동 선택</option>
+            <option value="analysis">홈페이지 분석</option>
+            <option value="unknown">이전 초안 · 선택 경위 모름</option>
+          </select>
+        </label>
+      )}
       {!facts.productId && (
         <label className="block">
           {sample === 'restricted' ? '제외 예문의 직접 입력 업종' : '정상 예문의 직접 입력 업종'} (선택)

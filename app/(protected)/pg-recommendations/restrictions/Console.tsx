@@ -38,22 +38,36 @@ const overdue = (p: Receipt, today: string) =>
 const pill = 'inline-block rounded border border-outline-variant px-2 py-1 text-label-small';
 const table =
   'w-full text-left text-body-small [&_th]:whitespace-nowrap [&_th]:bg-surface-container-low [&_th]:font-medium [&_th]:px-3 [&_th]:py-3 [&_td]:px-3 [&_td]:py-3 [&_tr]:border-b [&_tr]:border-outline-variant';
-function labelRule(rule: EligibilityRule, catalog: PreviewCatalog) {
-  return [
-    rule.title,
+function ruleMatch(
+  rule: EligibilityRule,
+  catalog: PreviewCatalog,
+  match: (value: string) => boolean,
+  searching: boolean,
+) {
+  const target =
     rule.target === 'product'
       ? catalog.products.find((p) => p.id === rule.targetId)?.name
       : rule.target === 'industry'
         ? catalog.groups.find((g) => g.id === rule.targetId)?.name
-        : '',
-    ...(rule.question?.triggers ?? []),
-    ...(rule.question?.exceptions ?? []),
-    ...(rule.question?.choices.flatMap((c) => [
-      c.label,
-      ...(c.requiredBy ?? []),
-      c.productId && catalog.products.find((p) => p.id === c.productId)?.name,
-    ]) ?? []),
-  ].join(' ');
+        : undefined;
+  const q = rule.question;
+  const choices = searching
+    ? (q?.choices.filter(
+        (c) =>
+          match(c.label) ||
+          c.requiredBy?.some(match) ||
+          (c.productId && catalog.products.some((p) => p.id === c.productId && match(p.name))),
+      ) ?? [])
+    : [];
+  const exceptions = searching ? (q?.exceptions.filter(match) ?? []) : [];
+  const general = !searching || match(rule.title) || (target && match(target)) || q?.triggers.some(match);
+  return {
+    rule,
+    found: !!general || choices.length > 0 || exceptions.length > 0,
+    choices:
+      choices.length || !general ? choices : (q?.choices.filter((c) => rule.disallow.includes(c.id)) ?? []),
+    exceptions,
+  };
 }
 export function Directory({
   rows,
@@ -69,7 +83,12 @@ export function Directory({
   const [q, setQ] = useState(initialQuery);
   const [filter, setFilter] = useState('');
   const today = kstDay();
-  const match = (s: string) => comparisonKey(s).includes(comparisonKey(q));
+  const search = comparisonKey(q);
+  const terms = q.split(/\s+/).map(comparisonKey).filter(Boolean);
+  const match = (value: string) => {
+    const key = comparisonKey(value);
+    return key.includes(search) || (products && terms.length > 1 && terms.every((t) => key.includes(t)));
+  };
   const filtered = rows.filter(({ name, state: s }) => {
     if (!products && !match(name)) return false;
     if (filter === 'late') return overdue(s.profile, today);
@@ -171,11 +190,17 @@ export function Directory({
               const visible = [...live, ...upcoming];
               const errors = visible.filter((r) => ruleProblem(r, catalog));
               const next = [p.next, ...s.drafts.map((d) => d.next)].filter(Boolean).sort()[0];
-              const all = s.drafts.filter(
-                (d) =>
-                  match(d.original + ' ' + labelRule(d.rule, catalog)) ||
-                  s.published.some((r) => r.id === d.rule.id && match(labelRule(r, catalog))),
-              );
+              const matches = products
+                ? s.published.map((rule) => ruleMatch(rule, catalog, match, !!search)).filter((r) => r.found)
+                : [];
+              const all = products
+                ? s.drafts.filter(
+                    (d) =>
+                      matches.some((r) => r.rule.id === d.rule.id) ||
+                      match(d.original) ||
+                      ruleMatch(d.rule, catalog, match, !!search).found,
+                  )
+                : [];
               const href = path + '?pg=' + id;
               return (
                 <tr key={id} className="align-top hover:bg-surface-container-low">
@@ -194,9 +219,12 @@ export function Directory({
                       <td className="max-md:col-span-2">
                         {all.length
                           ? all.map((d) => {
+                              const versions = matches.filter(({ rule }) => rule.id === d.rule.id);
                               const active =
-                                live.find((r) => r.id === d.rule.id) ??
-                                upcoming.find((r) => r.id === d.rule.id);
+                                versions.find(({ rule }) => effective(rule, today))?.rule ??
+                                versions.find(({ rule }) => rule.starts > today)?.rule;
+                              const draftOnly =
+                                !versions.length && s.published.some((r) => r.id === d.rule.id);
                               return (
                                 <div key={d.rule.id} className="mb-2">
                                   <Link
@@ -206,7 +234,17 @@ export function Directory({
                                     {active?.title ?? d.rule.title}
                                   </Link>
                                   <p>
-                                    {draftStatuses(s, d, today)} · {reviewLabels[d.review]}
+                                    {draftOnly
+                                      ? '초안·원문만 일치'
+                                      : versions.length
+                                        ? versions
+                                            .map(
+                                              ({ rule }) =>
+                                                ruleStatus(rule, today) + ' · 판본 ' + rule.revision,
+                                            )
+                                            .join(' / ')
+                                        : draftStatuses(s, d, today)}{' '}
+                                    · {reviewLabels[d.review]}
                                   </p>
                                   {active?.question?.exceptions.length ? (
                                     <details className="mt-1">
@@ -234,13 +272,24 @@ export function Directory({
                             : '미확인'}
                       </td>
                       <td className="max-md:col-span-2">
-                        {visible
-                          .filter((r) => all.some((d) => d.rule.id === r.id))
-                          .map((r) => (
-                            <p key={r.id + r.revision}>
-                              {ruleStatus(r, today)} · {r.starts}부터 · {r.title} ·{' '}
-                              {r.channels.map((c) => channelNames[c]).join(', ')}
-                            </p>
+                        {matches
+                          .filter(({ rule }) => effective(rule, today) || rule.starts > today)
+                          .map(({ rule: r, choices, exceptions }) => (
+                            <div key={r.id + ':' + r.revision} className="mb-2 space-y-1">
+                              <p>
+                                {ruleStatus(r, today)} · 판본 {r.revision} · {r.starts}부터 · {r.title} ·{' '}
+                                {r.channels.map((c) => channelNames[c]).join(', ')}
+                              </p>
+                              {choices.map((c) => (
+                                <p key={c.id}>
+                                  {r.disallow.includes(c.id) ? '제외할 답' : '이 답만으로는 제외하지 않음'} ·{' '}
+                                  {c.label}
+                                </p>
+                              ))}
+                              {exceptions.map((e, i) => (
+                                <p key={'exception-' + i}>질문 생략 구절 · {e}</p>
+                              ))}
+                            </div>
                           ))}
                       </td>
                     </>

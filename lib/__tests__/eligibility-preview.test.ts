@@ -45,7 +45,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
         rows,
         pgId,
         day: '2026-12-20',
-        policies: [{ pgId, rules: [rule] }],
+        policies: [{ pgId, rules: [{ ...rule, channels: ['consult'] }] }],
         facts: { mainProducts: '떡 문의', productId, productOrigin: 'auto', productAnswers },
         catalog: { ...catalog, products: [{ id: productId, name: '떡', groupId }] },
       });

@@ -683,6 +683,28 @@ export type ProductAssessment = ProductCheck & {
     applied: boolean;
   }[];
 };
+const soloPrompt = (name: string) => '실제로 판매하는 상품이 ‘' + name + '’에 해당하나요?';
+function productQuestion(p: Catalog['products'][number], solo: boolean) {
+  const q = yesNoQuestion(
+    'product-' + p.id,
+    solo ? soloPrompt(p.name) : '‘' + p.name + '’도 함께 판매하나요?',
+    [p.name],
+    [p.name + '은 판매하지 않', p.name + '는 판매하지 않', p.name + ' 판매 안 함'],
+  );
+  q.choices[0].productId = p.id;
+  q.choices[0].requiredBy = [p.name + ' 판매'];
+  return q;
+}
+function industryQuestion(group: Catalog['groups'][number], solo: boolean) {
+  const q = yesNoQuestion(
+    'listed-group-' + group.id,
+    solo ? soloPrompt(group.name) : '‘' + group.name + '’ 업종의 상품도 함께 판매하나요?',
+    [],
+  );
+  q.choices[0].requiredBy = [group.name + ' 판매'];
+  return q;
+}
+
 const repeat = '고객이 결제하면 무엇을 받는지 적어 주세요.';
 export function assessProducts(
   input: ProductFacts,
@@ -705,7 +727,26 @@ export function assessProducts(
   };
   // Older requests can have an industry and no product. A supplement is
   // private, and must go through the exact same checks as an initial entry.
-  const needsName = !meaningful(input.mainProducts);
+  const catalogNames = [...catalog.products, ...catalog.groups].map((p) => listPunctuation(p.name));
+  const knownNames = new Set(catalogNames.map(comparisonKey));
+  const manual = input.productOrigin === 'manual' && catalog.products.find((p) => p.id === input.productId);
+  const manualExamples = manual ? unambiguousExamples(manual, catalog.products) : undefined;
+  // A contact instruction alone cannot answer what the customer pays for.
+  // Preserve registered services and examples such as '전화 상담'.
+  const describesSale = (text: string) => {
+    if (!meaningful(text)) return false;
+    const registered = (key: string) => knownNames.has(key) || manualExamples?.unique.has(key);
+    if (registered(comparisonKey(text))) return true;
+    return listPunctuation(text)
+      .split(/[,·+&\n]/u)
+      .some(
+        (part) =>
+          meaningful(part) &&
+          (registered(comparisonKey(part)) || !contactNote(part) || hits(templates.chat, part).matched),
+      );
+  };
+  const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
+  const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));
   if (needsName) {
     const field: QuestionDefinition = {
       key: 'product-name',
@@ -725,7 +766,7 @@ export function assessProducts(
       choices[0].id !== 'name' ||
       !name ||
       name.length > 100 ||
-      !meaningful(name)
+      !describesSale(name)
     ) {
       out.questions.push({
         id,
@@ -769,9 +810,20 @@ export function assessProducts(
     input.productOrigin === 'analysis' ||
     (!!original && input.productOrigin !== 'manual');
   const inferredGroup = input.industryGroupId ?? original?.groupId;
+  const answers = input.productAnswers ?? [];
+  const savedIds = new Set(answers.map((a) => a.questionId));
+  const answered = (q: QuestionDefinition) => savedIds.size > 0 && savedIds.has(questionId(q, input));
+  const inferredName = original?.name ?? groups.get(inferredGroup ?? '')?.name;
+  const selection =
+    inferred && inferredName && !rawHits.matched
+      ? yesNoQuestion('group-' + (inferredGroup ?? original?.id), soloPrompt(inferredName), [])
+      : undefined;
+  if (original && selection) selection.choices[0].productId = original.id;
+  const correctedSelection = selection && answered(selection);
   const guardedSelection =
     inferred &&
-    (!!groups.get(inferredGroup ?? '')?.black ||
+    (correctedSelection ||
+      !!groups.get(inferredGroup ?? '')?.black ||
       active.some(
         ({ rule }) =>
           !rule.question &&
@@ -817,8 +869,6 @@ export function assessProducts(
   for (const value of raw) if (!genericChat(value)) registerName(value);
   // A conjunction can name two different products even when the search UI
   // selected just one. Match complete segments, never arbitrary substrings.
-  const catalogNames = [...catalog.products, ...catalog.groups].map((p) => listPunctuation(p.name));
-  const knownNames = new Set(catalogNames.map(comparisonKey));
   const restrictedGroups = new Set(catalog.groups.filter((g) => g.black).map((g) => g.id));
   const restrictedProducts = new Set<string>();
   for (const { rule } of active) {
@@ -832,8 +882,35 @@ export function assessProducts(
   for (const p of catalog.products)
     if (restrictedProducts.has(p.id) || (p.groupId && restrictedGroups.has(p.groupId)))
       restrictedNames.add(comparisonKey(p.name));
+  // A buyer's answer to a built-in product question describes the sale
+  // across routes. Reconstruct its identity from this catalog and input,
+  // without importing another PG's rules or asking unrelated questions.
+  if (correctedSelection && inferredName) restrictedNames.add(comparisonKey(inferredName));
+  const recalledProducts = new Set<string>();
+  if (savedIds.size) {
+    const descriptions = [...raw, ...answers.flatMap((a) => a.choices.map((c) => c.detail ?? ''))].map(
+      comparisonKey,
+    );
+    const mentioned = (key: string) => descriptions.some((text) => text.includes(key));
+    for (const product of catalog.products) {
+      const key = comparisonKey(product.name);
+      if (!mentioned(key)) continue;
+      if (answered(productQuestion(product, true)) || answered(productQuestion(product, false))) {
+        restrictedNames.add(key);
+        recalledProducts.add(product.id);
+      }
+    }
+    for (const group of catalog.groups) {
+      const key = comparisonKey(group.name);
+      if (!mentioned(key)) continue;
+      if (answered(industryQuestion(group, true)) || answered(industryQuestion(group, false))) {
+        restrictedIndustries.add(key);
+        restrictedNames.add(key);
+      }
+    }
+  }
   const contactOnly = new Map<string, string>();
-  const soloPrompt = (name: string) => '실제로 판매하는 상품이 ‘' + name + '’에 해당하나요?';
+  const parsedDetails = new Set<string>();
   const productsToConfirm = new Set<string>();
   const groupsToConfirm = new Map<string, QuestionDefinition>();
   const registerSegments = (source: string) => {
@@ -841,10 +918,7 @@ export function assessProducts(
     if (knownNames.has(comparisonKey(text))) return;
     const list = /[,·+&/\n]|[와과및]\s/u.test(text);
     if (!list && !contactSubject(text, restrictedNames, knownNames)) return;
-    const examples =
-      original?.groupId && input.productOrigin === 'manual' && source === input.mainProducts
-        ? unambiguousExamples(original, catalog.products)
-        : undefined;
+    const examples = original?.groupId && source === input.mainProducts ? manualExamples : undefined;
     const segments = splitProductList(source, text, {
       names: catalogNames,
       knownNames,
@@ -876,6 +950,7 @@ export function assessProducts(
         continue;
       if (!items.has(key) || items.get(key)?.fromContact) items.set(key, { name, fromContact: false });
     }
+    if (items.size && source !== input.mainProducts) parsedDetails.add(source);
     let explained = 0;
     let unlisted = '';
     for (const [key, { name, fromContact }] of items) {
@@ -901,14 +976,10 @@ export function assessProducts(
         continue;
       }
       if (group && (group.black || fromContact)) {
-        const q = yesNoQuestion(
-          'listed-group-' + group.id,
-          fromContact && items.size === 1 && !original && !input.industryGroupId
-            ? soloPrompt(group.name)
-            : '‘' + group.name + '’ 업종의 상품도 함께 판매하나요?',
-          [],
+        const q = industryQuestion(
+          group,
+          fromContact && items.size === 1 && !original && !input.industryGroupId,
         );
-        q.choices[0].requiredBy = [group.name + ' 판매'];
         if (!groupsToConfirm.has(group.id)) groupsToConfirm.set(group.id, q);
         continue;
       }
@@ -1022,15 +1093,7 @@ export function assessProducts(
       !original &&
       (explicitGroups.has(inferredGroup) || groupsToConfirm.has(inferredGroup))
     );
-  if (confirmSelection) {
-    const id = input.industryGroupId ?? original?.groupId;
-    const name = original?.name ?? groups.get(id ?? '')?.name;
-    if (name && (id || original)) {
-      const q = yesNoQuestion('group-' + (id ?? original?.id), soloPrompt(name), []);
-      if (original) q.choices[0].productId = original.id;
-      attach(q, true);
-    }
-  }
+  if (confirmSelection && selection) attach(selection, true);
   const discover = () => {
     for (const { rule } of active) if (rule.question && matchesRule(rule)) attach(rule.question, true);
     for (const question of groupsToConfirm.values()) attach(question, true);
@@ -1044,24 +1107,18 @@ export function assessProducts(
         (confirmSelection && original?.id === p.id)
       )
         continue;
-      if (!restrictedProducts.has(p.id) && !(p.groupId && restrictedGroups.has(p.groupId))) continue;
+      const restricted = restrictedProducts.has(p.id) || (p.groupId && restrictedGroups.has(p.groupId));
+      if (!restricted && !recalledProducts.has(p.id)) continue;
       if (hits(templates.chat, p.name).matched && rawHits.matched) continue;
-      const q = yesNoQuestion(
-        'product-' + p.id,
-        !original && !input.industryGroupId && [...contactOnly.values()].includes(comparisonKey(p.name))
-          ? soloPrompt(p.name)
-          : '‘' + p.name + '’도 함께 판매하나요?',
-        [p.name],
-        [p.name + '은 판매하지 않', p.name + '는 판매하지 않', p.name + ' 판매 안 함'],
-      );
-      q.choices[0].productId = p.id;
-      q.choices[0].requiredBy = [p.name + ' 판매'];
+      const solo =
+        !original && !input.industryGroupId && [...contactOnly.values()].includes(comparisonKey(p.name));
+      const q = productQuestion(p, solo);
+      if (!restricted && !answered(q)) continue;
       attach(q);
     }
   };
   discover();
   const responses = new Map<string, ProductAnswer>();
-  const answers = input.productAnswers ?? [];
   const invalid = new Map<string, string>();
   const visited = new Set<string>();
   // Resolve only reachable questions. A direct answer may introduce another
@@ -1109,18 +1166,20 @@ export function assessProducts(
           titles.add(input.mainProducts);
       }
       if (option.detail) {
-        if (!detail || !meaningful(detail) || hits(q, detail).matched) {
+        if (!detail || !describesSale(detail) || hits(q, detail).matched) {
           invalid.set(key, repeat);
           continue;
         }
         raw.push(detail);
-        titles.add(detail);
-        if (!registerName(detail, key)) {
-          const count = titles.size;
+        if (registerName(detail, key)) titles.add(detail);
+        else {
           registerSegments(detail);
-          // The question's answer, not the contact instruction, names the sale.
-          if (contactOnly.has(detail)) titles.delete(detail);
-          else if (titles.size === count) unresolved.add(comparisonKey(detail));
+          // Preserve the original detail in the answer. Show only the items
+          // still present after a buyer confirms or rejects individual sales.
+          if (!parsedDetails.has(detail)) {
+            titles.add(detail);
+            unresolved.add(comparisonKey(detail));
+          }
         }
       } else if (detail) {
         invalid.set(key, '선택한 상품을 다시 확인해 주세요.');
@@ -1202,7 +1261,10 @@ export function assessProducts(
     !explicitGroups.size &&
     !explicitProducts.size &&
     !titles.size &&
-    ((guardedSelection && !rawHits.matched) || contactOnly.size > 0);
+    ((guardedSelection && !rawHits.matched) ||
+      contactOnly.size > 0 ||
+      productsToConfirm.size > 0 ||
+      groupsToConfirm.size > 0);
   out.names = (needsName && !titles.size) || noConfirmedSale ? [input.mainProducts] : [...titles];
   out.consultOnly =
     noConfirmedSale ||
