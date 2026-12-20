@@ -528,12 +528,20 @@ const noticeHeading =
   /^(?:(?:상품|판매|주문|배송|결제|이용)(?:관련)?)?(?:안내|공지|알림|참고|유의|주의)(?:사항)?$/u;
 const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다|고있(?:어요|습니다))?$|판매안함$/u;
 const exceptFor = /(?:(?:이외에?|외에|말고|빼고)는?|이?외의?\s*(?:상품|제품|품목)(?:은|을)?)$/u;
+// A second instruction can follow the end of a denial without a comma.
+function denialEnd(text: string) {
+  let key = '';
+  for (const word of text.matchAll(/[^\s\p{P}]+/gu)) {
+    key += comparisonKey(word[0]);
+    if (noSale.test(key)) return word.index + word[0].length;
+  }
+}
 // A spaced dash separates an item or heading from a denial. Treat it like
 // a comma only there, keeping offsets into the buyer's original spelling.
 function separateDenials(text: string) {
   return text.replace(/(?<=\s)[-–—](?=\s)/gu, (dash, index: number) => {
     const next = text.slice(index + 1).split(/[,·+&/\n]|\s(?:[-–—]|및)\s/u, 1)[0];
-    return noSale.test(comparisonKey(next)) ? ',' : dash;
+    return denialEnd(next) ? ',' : dash;
   });
 }
 type NoticeCatalog = {
@@ -675,6 +683,18 @@ function onlyNotices(source: string, catalog: NoticeCatalog) {
     }
   }
   return true;
+}
+
+// ‘술 외에는 판매하지 않아요 카톡 문의’ still names 술. Only strip
+// a remainder made entirely of notices, never another sale.
+function statedItem(text: string, catalog: NoticeCatalog) {
+  if (catalog.registered.has(comparisonKey(text))) return;
+  const item = saleStatement(text, catalog)?.item;
+  if (item) return item;
+  const end = denialEnd(text);
+  if (!end || end === text.length) return;
+  const first = saleStatement(text.slice(0, end), catalog)?.item;
+  if (first && onlyNotices(text.slice(end), catalog)) return first;
 }
 
 function splitProductList(
@@ -1072,8 +1092,7 @@ export function assessProducts(
     if (/[|｜;；]/u.test(text) && text.split(/[|｜;；]/u).filter(meaningful).length === 1)
       text = text.replace(/[|｜;；]/gu, ',');
     const list = /[,·+&/\n]|[와과및]\s/u.test(text);
-    if (!list && !saleStatement(text, notices)?.item && !subjectToConfirm(text, restrictedNames, knownNames))
-      return;
+    if (!list && !statedItem(text, notices) && !subjectToConfirm(text, restrictedNames, knownNames)) return;
     const examples = original?.groupId && origin === 'main' ? manualExamples : undefined;
     const segments = splitProductList(source, text, {
       names: catalogNames,
@@ -1086,9 +1105,7 @@ export function assessProducts(
     const items = new Map<string, { name: string; needsConfirmation: boolean; extracted?: boolean }>();
     for (const segment of segments) {
       const rawName = listItemName(segment, knownNames);
-      const item = !registered.has(comparisonKey(rawName))
-        ? saleStatement(rawName, notices)?.item
-        : undefined;
+      const item = statedItem(rawName, notices);
       const name = item ?? rawName;
       const key = comparisonKey(name);
       if (item && restrictedNames.has(key)) {

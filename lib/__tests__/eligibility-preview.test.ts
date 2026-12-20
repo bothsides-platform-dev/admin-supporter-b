@@ -92,6 +92,25 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       expect(sample.channels.billing).toBe('답변 확인 필요');
     }
   });
+  it('판매하지 않는 품목 뒤에 연락과 배송 안내를 덧붙여도 앞의 실제 상품을 유지한다', () => {
+    for (const message of [
+      '술은 판매하지 않아요',
+      '술은 판매하지 않아요 카톡 문의',
+      '술은 판매하지 않습니다. 배송은 2~3일 소요',
+      '술은 판매하지 않아요(카톡 문의)',
+      '술은 판매하지 않고 있어요 전화 문의',
+      '술은 판매하지 않아요.배송은 무료',
+      '술은 판매하지 않아요, 카톡 문의',
+    ]) {
+      const sample = preview([], { mainProducts: '수제 케이크 - ' + message });
+      expect(sample.questions, message).toEqual([]);
+      expect(sample.channels.signup, message).toBe('후보 유지');
+      expect(sample.channels.billing, message).toBe('후보 유지');
+      const title = preview([], { mainProducts: '안내 - ' + message });
+      expect(title.channels.signup, message).toBe('답변 확인 필요');
+      expect(title.channels.billing, message).toBe('답변 확인 필요');
+    }
+  });
   it('예전에 저장한 정상 예문에 안내만 있으면 필요한 답을 받고 다시 적용할 수 있다', () => {
     const draft = newDraft(rule.id, '피규어', emptyState().profile);
     draft.rule.channels = ['signup', 'billing'];
