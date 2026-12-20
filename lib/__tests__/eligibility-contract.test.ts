@@ -5,7 +5,7 @@ import { it, expect } from 'vitest';
 
 // Update both repositories together after running the shared behavior tests.
 it.each([
-  ['product-eligibility.ts', 'a8e6b8f19579d3d8b6cec9408d305520cac96c89423a92445f903f43cbb56a35'],
+  ['product-eligibility.ts', '2d6bc89cf067659dc2d45eceae9cb79ae2c7cc01eafa9d7cc48035f827fb79e4'],
   ['product-routing.ts', '95c368396df0fdbc44695588c2d2987f25663a542e80b40eb596fded18d0d51c'],
   ['db/schema/pg-eligibility.ts', '7803673ec652553671eabd717d1ce7fd9b68042e503869348e0493d4e6d21435'],
 ])('구매사와 어드민이 같은 계약을 사용한다 · %s', (file, expected) => {

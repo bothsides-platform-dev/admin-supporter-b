@@ -64,6 +64,20 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       ),
     ).toEqual(['실제로 판매하는 상품이 ‘쇼핑몰’에 해당하나요?']);
   });
+  it('등록명 중간의 괄호와 별도 문의 문구를 구분한다', () => {
+    const facts = { mainProducts: '카톡 문의 (문자 문의), 전화 010-1234-5678' };
+    expect(preview([], facts).channels.signup).toBe('답변 확인 필요');
+    const result = previewRoutes({
+      rows,
+      pgId,
+      day: '2026-12-20',
+      facts,
+      policies: [],
+      catalog: { ...catalog, products: [{ id: productId, groupId, name: '카톡 문의 문자 문의' }] },
+    });
+    expect(result.channels.signup).toBe('후보 유지');
+    expect(result.channels.billing).toBe('후보 유지');
+  });
   it.each(['상담 서비스', '전화 상담(서비스)', '전화 상담 [서비스]'])(
     '상담 상품 표기를 유지한다 · %s',
     (mainProducts) => {

@@ -532,12 +532,22 @@ function catalogInterior(text: string, names: string[]) {
 // Product parsing preserves prices, parentheses and ++ inside names. Here
 // we only need to know whether *all* the text consists of contact instructions.
 // A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
-function onlyContactInstructions(source: string, names: string[], registered: (value: string) => boolean) {
+function onlyContactInstructions(source: string, names: string[], registered: ReadonlySet<string>) {
   const text = listPunctuation(source);
   const insideName = catalogInterior(text, names);
   const starts = [0];
   let itemStart = 0;
   let phraseStart = 0;
+  const itemStarts = new Set([0]);
+  const itemEnds = new Set<number>();
+  let key = '';
+  const recordItem = (end: number, separator = '') => {
+    key += comparisonKey(text.slice(itemStart, end));
+    itemEnds.add(key.length);
+    key += comparisonKey(separator);
+    itemStarts.add(key.length);
+    itemStart = end + separator.length;
+  };
   // Retain every possible end of a complete instruction. A greedy split
   // after '전화 상담' would leave '환영' in '전화 상담 환영 (문자 문의)'.
   const covered = (end: number, itemEnd: boolean) =>
@@ -546,10 +556,12 @@ function onlyContactInstructions(source: string, names: string[], registered: (v
       if (itemEnd && start === itemStart && !meaningful(part)) {
         // '미정' is still a placeholder in parentheses. '서비스' can
         // qualify its own phrase, as in '전화 상담(서비스)'.
-        const key = comparisonKey(part);
-        return (key !== '서비스' && key !== '상품') || !meaningful(text.slice(phraseStart, end));
+        const placeholder = comparisonKey(part);
+        return (
+          (placeholder !== '서비스' && placeholder !== '상품') || !meaningful(text.slice(phraseStart, end))
+        );
       }
-      return contactNote(part) && !registered(part) && !hits(templates.chat, part).matched;
+      return contactNote(part) && !registered.has(comparisonKey(part)) && !hits(templates.chat, part).matched;
     });
   const boundaries =
     /[,·+&/\n;；]|([\p{Ps}\p{Pe}\p{Pi}\p{Pf}<>|｜])|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
@@ -559,15 +571,24 @@ function onlyContactInstructions(source: string, names: string[], registered: (v
     const [token, wrapper] = match;
     const next = index + token.length;
     const itemEnd = token === '\n' || token.trim() !== '';
-    // A registered service takes precedence even in '문자/전화 상담'.
-    if (itemEnd && registered(text.slice(itemStart, index))) return false;
     if (covered(index, itemEnd)) starts.unshift(next);
     if (itemEnd) {
-      itemStart = next;
+      recordItem(index, token);
       if (!wrapper) phraseStart = next;
     }
   }
-  return !registered(text.slice(itemStart)) && covered(text.length, true);
+  if (!covered(text.length, true)) return false;
+  recordItem(text.length);
+  // A registered service takes precedence. Its name can span several
+  // instructions, as in '전화 상담 (예약), 문자 문의'. Compare only
+  // complete items, never a substring inside another product name.
+  for (const name of registered) {
+    if (!name || name.length > key.length) continue;
+    for (let i = key.indexOf(name); i >= 0; i = key.indexOf(name, i + 1)) {
+      if (itemStarts.has(i) && itemEnds.has(i + name.length) && meaningful(name)) return false;
+    }
+  }
+  return true;
 }
 
 function splitProductList(
@@ -777,12 +798,10 @@ export function assessProducts(
   const manualExamples = manual ? unambiguousExamples(manual, catalog.products) : undefined;
   // A contact instruction alone cannot answer what the customer pays for.
   // Preserve registered services and examples such as '전화 상담'.
-  const registered = (value: string) => {
-    const key = comparisonKey(value);
-    return meaningful(value) && (knownNames.has(key) || manualExamples?.unique.has(key) === true);
-  };
+  const registered = manualExamples ? new Set([...knownNames, ...manualExamples.unique]) : knownNames;
   const describesSale = (text: string) =>
-    meaningful(text) && (registered(text) || !onlyContactInstructions(text, catalogNames, registered));
+    meaningful(text) &&
+    (registered.has(comparisonKey(text)) || !onlyContactInstructions(text, catalogNames, registered));
   const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
   const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));
   if (needsName) {
