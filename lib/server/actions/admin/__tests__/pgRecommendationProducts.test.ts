@@ -40,6 +40,7 @@ beforeEach(async () => {
     CREATE TABLE pg_recommendation_product_category_order (
       category text PRIMARY KEY NOT NULL, sort_order integer NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
     );
+    CREATE TABLE pg_eligibility_policies (published jsonb NOT NULL);
     CREATE TABLE admin_audit_logs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL,
       entity_type text NOT NULL, entity_id uuid NOT NULL, payload_json jsonb,
@@ -52,6 +53,51 @@ beforeEach(async () => {
 const audits = async () => (await client.query<{ action: string; entity_type: string; payload_json: unknown }>('SELECT action, entity_type, payload_json FROM admin_audit_logs ORDER BY occurred_at, action')).rows;
 
 describe('판매 상품 관리', () => {
+  it('입점 정책 테이블 생성 전에도 상품을 등록하고 이름과 업종을 바꾸고 삭제한다', async () => {
+    await client.exec('DROP TABLE pg_eligibility_policies');
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const { id } = saved;
+    expect(await savePgRecommendationProductAction(db, { ...input, id, name: '채소' })).toEqual({ ok: true, id });
+    expect(await setPgRecommendationGroupProductsAction(db, { groupId: BOOK, productIds: [id] })).toEqual({ ok: true });
+    expect(await deletePgRecommendationProductAction(db, id)).toEqual({ ok: true });
+    expect(await audits()).toHaveLength(4);
+  });
+
+  it('정책 테이블이 존재하지만 게시 정보를 읽을 수 없으면 상품 변경을 취소한다', async () => {
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    await client.exec('ALTER TABLE pg_eligibility_policies RENAME COLUMN published TO unavailable');
+    await expect(deletePgRecommendationProductAction(db, saved.id)).rejects.toThrow();
+    expect(await listPgRecommendationProducts(db)).toMatchObject([{ id: saved.id }]);
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('적용 중인 규칙이나 예약된 보기가 사용하는 상품은 이름 변경과 삭제를 막는다', async () => {
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const id = saved.id;
+    const rejected = { ok: false, error: 'ELIGIBILITY_IN_USE' };
+    for (const rule of [
+      { target: 'product', targetId: id, starts: '2020-01-01' },
+      { target: 'question', starts: '2099-01-01', question: { choices: [{ productId: id }] } },
+    ]) {
+      await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [JSON.stringify([rule])]);
+      expect(await savePgRecommendationProductAction(db, { ...input, id, name: '채팅' })).toEqual(rejected);
+      expect(await deletePgRecommendationProductAction(db, id)).toEqual(rejected);
+      expect(await savePgRecommendationProductAction(db, { ...input, id, groupId: BOOK })).toEqual(rejected);
+      expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [] })).toEqual(
+        rejected,
+      );
+      expect(await setPgRecommendationGroupProductsAction(db, { groupId: BOOK, productIds: [id] })).toEqual(
+        rejected,
+      );
+      await client.exec('TRUNCATE pg_eligibility_policies');
+    }
+    expect(await audits()).toHaveLength(1);
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [JSON.stringify([{ target: 'product', targetId: id, ends: '2020-01-01' }])]);
+    expect(await deletePgRecommendationProductAction(db, id)).toEqual({ok:true});
+  });
   it('상품을 만들고 고치며 공백·중복 검색어를 정리하고 감사를 남긴다', async () => {
     const created = await savePgRecommendationProductAction(db, { ...input, name: '  신선   식품 ', keywords: [' 농산물 ', '농산물', '과일'] });
     expect(created).toMatchObject({ ok: true });
@@ -64,6 +110,40 @@ describe('판매 상품 관리', () => {
     ]);
     expect((await audits())[1].payload_json).toMatchObject({ before: { name: '신선 식품', groupId: FOOD }, after: { name: '도서', groupId: null } });
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/pg-recommendations', 'layout');
+  });
+
+  it('제한 업종에 들어오고 나가는 상품만 단건과 일괄 편집에서 보호한다', async () => {
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const id = saved.id;
+    const other = await savePgRecommendationProductAction(db, { ...input, name: '잡지', groupId: BOOK });
+    if (!other.ok) throw Error(other.error);
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [
+      JSON.stringify([{ target: 'industry', targetId: FOOD, starts: '2099-01-01' }]),
+    ]);
+    const blocked = { ok: false, error: 'ELIGIBILITY_IN_USE' };
+    expect(await savePgRecommendationProductAction(db, { ...input, id, groupId: null })).toEqual(blocked);
+    expect(await savePgRecommendationProductAction(db, { ...input, id: other.id, name: '잡지' })).toEqual(
+      blocked,
+    );
+    expect(await savePgRecommendationProductAction(db, { ...input, name: '반찬' })).toEqual(blocked);
+    expect(await deletePgRecommendationProductAction(db, id)).toEqual(blocked);
+    expect(
+      await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [other.id] }),
+    ).toEqual(blocked);
+    expect(
+      await setPgRecommendationGroupProductsAction(db, { groupId: BOOK, productIds: [id, other.id] }),
+    ).toEqual(blocked);
+    expect(await audits()).toHaveLength(2);
+    expect(await setPgRecommendationGroupProductsAction(db, { groupId: FOOD, productIds: [id] })).toEqual({
+      ok: true,
+    });
+    expect(await savePgRecommendationProductAction(db, { ...input, id, sortOrder: 9 })).toEqual({
+      ok: true,
+      id,
+    });
+    expect(await deletePgRecommendationProductAction(db, other.id)).toEqual({ ok: true });
+    expect(await listPgRecommendationProducts(db)).toMatchObject([{ id, groupId: FOOD, sortOrder: 9 }]);
   });
 
   it('구매사 앱이 이름을 다시 대응시키는 정규화로 중복을 막는다', async () => {
@@ -107,7 +187,8 @@ describe('판매 상품 관리', () => {
     const links = Object.fromEntries((await listPgRecommendationProducts(db)).map((row) => [row.name, row.groupId]));
     expect(links).toEqual({ 신선식품: FOOD, 가공식품: null, 도서: FOOD, 상품권: FOOD });
     // movedFrom 에는 다른 업종에서 옮겨 온 상품만 남는다 — 이미 있던 상품과 미연결이던 상품은 넣지 않는다.
-    expect((await audits()).at(-1)).toEqual({
+    // PGlite can assign the same timestamp to consecutive transactions.
+    expect((await audits()).find((row) => row.action === 'pg_recommendation.group_products_save')).toEqual({
       action: 'pg_recommendation.group_products_save', entity_type: 'pg_recommendation_group',
       payload_json: { before: { productIds: [ids[0], ids[1]].sort(), movedFrom: { [ids[2]]: BOOK } }, after: { productIds: [ids[0], ids[2], ids[3]].sort() } },
     });

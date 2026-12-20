@@ -46,6 +46,7 @@ beforeEach(async () => {
       group_id uuid REFERENCES pg_recommendation_groups(id) ON DELETE SET NULL, sort_order integer NOT NULL DEFAULT 0,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
     );
+    CREATE TABLE pg_eligibility_policies (published jsonb NOT NULL);
     CREATE TABLE admin_audit_logs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL,
       entity_type text NOT NULL, entity_id uuid NOT NULL, payload_json jsonb,
@@ -60,6 +61,32 @@ beforeEach(async () => {
 });
 
 describe('PG 추천 업종 관리', () => {
+  it('입점 정책 테이블 생성 전까지 기존 업종을 편집하고 생성 직후부터 참조를 보호한다', async () => {
+    await client.exec('DROP TABLE pg_eligibility_policies');
+    const input = { name: '쇼핑', sortOrder: 1, pgWorkspaceIds: [PG_A] };
+    const saved = await savePgRecommendationGroupAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const { id } = saved;
+    expect(await savePgRecommendationGroupAction(db, { ...input, id, name: '교육' })).toEqual({ ok: true, id });
+    await client.exec('CREATE TABLE pg_eligibility_policies (published jsonb NOT NULL)');
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [
+      JSON.stringify([{ target: 'industry', targetId: id }]),
+    ]);
+    expect(await deletePgRecommendationGroupAction(db, id)).toEqual({ ok: false, error: 'ELIGIBILITY_IN_USE' });
+  });
+
+  it('입점 제한에서 사용하는 업종은 중지한 뒤에만 변경하거나 지운다', async () => {
+    const input = {name:'쇼핑', sortOrder:1, pgWorkspaceIds:[PG_A]};
+    const saved=await savePgRecommendationGroupAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const {id}=saved;
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [JSON.stringify([{target:'industry',targetId:id,starts:'2020-01-01'}])]);
+    const rejected = {ok:false,error:'ELIGIBILITY_IN_USE'};
+    expect(await savePgRecommendationGroupAction(db,{...input,id,name:'교육'})).toEqual(rejected);
+    expect(await deletePgRecommendationGroupAction(db,id)).toEqual(rejected);
+    await client.exec('TRUNCATE pg_eligibility_policies');
+    expect(await deletePgRecommendationGroupAction(db,id)).toEqual({ok:true});
+  });
   it('업종을 만들고 PG사를 지정하며 감사를 남긴다', async () => {
     const result = await savePgRecommendationGroupAction(db, {
       name: '  여행  ', sortOrder: 2, pgWorkspaceIds: [PG_A, PG_B],
@@ -100,6 +127,14 @@ describe('PG 추천 업종 관리', () => {
       INSERT INTO pg_recommendation_members (pg_ws_id, group_id) VALUES ('${PG_A}', '${GROUP_A}');
       INSERT INTO pg_recommendation_products (id, name, category, group_id) VALUES ('${PRODUCT}', '항공권', '여행', '${GROUP_A}');
     `);
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [
+      JSON.stringify([{ target: 'question', question: { choices: [{ productId: PRODUCT }] } }]),
+    ]);
+    expect(await deletePgRecommendationGroupAction(db, GROUP_A)).toEqual({
+      ok: false,
+      error: 'ELIGIBILITY_IN_USE',
+    });
+    await client.exec('TRUNCATE pg_eligibility_policies');
     expect(await deletePgRecommendationGroupAction(db, GROUP_A)).toEqual({ ok: true });
     expect((await client.query('SELECT * FROM pg_recommendation_groups')).rows).toEqual([]);
     expect((await client.query('SELECT * FROM pg_recommendation_members')).rows).toEqual([]);

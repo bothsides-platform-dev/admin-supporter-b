@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { AdminPageHeader } from '@/components/AdminPageHeader';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ProductBrowser } from '@/components/ProductBrowser';
@@ -16,6 +17,15 @@ export const metadata = { title: '상품 관리' };
 
 const HERE = '/pg-recommendations/products';
 
+function productError(error: string, productId?: string, groupId?: string) {
+  const params = new URLSearchParams({ error });
+  if (error === 'ELIGIBILITY_IN_USE') {
+    if (productId) params.set('product', productId);
+    if (groupId) params.set('group', groupId);
+  }
+  return HERE + '?' + params.toString();
+}
+
 async function save(form: FormData) {
   'use server';
   const id = form.get('id');
@@ -29,7 +39,7 @@ async function save(form: FormData) {
     groupId: groupId || null,
     sortOrder: Number(form.get('sortOrder')),
   });
-  if (!result.ok) redirect(`${HERE}?error=${encodeURIComponent(result.error)}`);
+  if (!result.ok) redirect(productError(result.error, typeof id === 'string' ? id : undefined, groupId));
   redirect(`${HERE}?saved=1`);
 }
 
@@ -52,7 +62,7 @@ function ProductForm({ product, groupOptions, nextOrder }: { product?: PgRecomme
     <label className="space-y-1 text-body-small" htmlFor={`${prefix}-category`}><span className="block">분류</span>
       <input id={`${prefix}-category`} name="category" required maxLength={40} list="product-categories" defaultValue={product?.category ?? ''} className={inputClass} />
     </label>
-    <label className="space-y-1 text-body-small sm:col-span-2" htmlFor={`${prefix}-examples`}><span className="block">예시 (구매사 목록에서 이름 아래에 보여요)</span>
+    <label className="space-y-1 text-body-small sm:col-span-2" htmlFor={`${prefix}-examples`}><span className="block">예시 (여러 품목은 쉼표로 구분해 주세요. 구매사 목록에서 이름 아래에 보여요)</span>
       <input id={`${prefix}-examples`} name="examples" maxLength={200} defaultValue={product?.examples ?? ''} className={inputClass} />
     </label>
     <label className="space-y-1 text-body-small sm:col-span-2" htmlFor={`${prefix}-keywords`}><span className="block">검색어 (쉼표로 구분. 목록에는 안 보이지만 검색에 쓰여 구매사 브라우저로 전달돼요. 내부 메모는 적지 마세요)</span>
@@ -74,11 +84,11 @@ function ProductForm({ product, groupOptions, nextOrder }: { product?: PgRecomme
 export default async function ProductManagementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; saved?: string; deleted?: string; order?: string }>;
+  searchParams: Promise<{ error?: string; saved?: string; deleted?: string; order?: string; product?: string; group?: string }>;
 }) {
   const session = await requireAdminSession();
   const canEdit = hasPermission(session, 'recommendation.edit');
-  const [{ error, saved, deleted, order }, groups, listedProducts, categoryOrder] = await Promise.all([
+  const [{ error, saved, deleted, order, product: productId, group: targetGroupId }, groups, listedProducts, categoryOrder] = await Promise.all([
     searchParams,
     listPgRecommendationGroups(),
     listPgRecommendationProducts(),
@@ -88,6 +98,8 @@ export default async function ProductManagementPage({
   const products = categoryOrder.status === 'ready' ? orderProductsByCategory(listedProducts, categoryOrder.categories) : listedProducts;
   const groupOptions = groups.map(group => ({ id: group.id, label: industryDisplay(group).displayName }));
   const groupName = new Map(groupOptions.map(option => [option.id, option.label]));
+  const current = products.find(item => item.id === productId);
+  const restrictionNames = [current?.name, groups.find(g => g.id === current?.groupId)?.name, groups.find(g => g.id === targetGroupId)?.name];
   const categories = productCategories(products);
   const categoryCounts = categories.map(name => ({ name, count: products.filter(product => product.category === name).length }));
   const nextOrder = Math.min(10000, Math.max(-1, ...products.map(product => product.sortOrder)) + 1);
@@ -95,8 +107,10 @@ export default async function ProductManagementPage({
   return (
     <div className="max-w-5xl space-y-6">
       <AdminPageHeader title="상품 관리" breadcrumbs={[{ label: '업종 관리', href: '/pg-recommendations' }]}
-        description="구매사가 견적을 작성할 때 고르는 판매 상품이에요. 상품을 업종에 연결하면 구매사가 그 상품을 골랐을 때 연결 업종의 접수 기준과 추천 PG를 적용해요." />
-      <Notices error={error} saved={saved} savedMessage={order ? '분류 순서를 저장했어요.' : deleted ? '상품을 삭제했어요.' : '저장했어요.'} />
+        description="구매사가 견적을 작성할 때 고르는 판매 상품이에요. 상품을 업종에 연결하면 구매사가 그 상품을 골랐을 때 연결 업종의 접수 기준과 추천 PG를 적용해요.">
+        <Link href="/pg-recommendations/restrictions?view=products" className="text-primary hover:underline">상품별 입점 불가 항목을 비교해요</Link>
+      </AdminPageHeader>
+      <Notices error={error} saved={saved} restrictionNames={restrictionNames} savedMessage={order ? '분류 순서를 저장했어요.' : deleted ? '상품을 삭제했어요.' : '저장했어요.'} />
       <p role="note" className="rounded border border-outline px-4 py-3 text-body-small">
         {products.length === 0
           ? '지금은 등록된 상품이 없어 구매사에게 업종을 직접 물어봐요. 상품을 한 개라도 등록하면 그때부터 구매사 견적 작성이 업종 질문 대신 상품 질문을 보여줘요. 목록을 갖춘 뒤에 공개하려면 초기 목록 SQL을 먼저 적용해주세요.'
@@ -129,7 +143,7 @@ export default async function ProductManagementPage({
             async function remove() {
               'use server';
               const result = await deletePgRecommendationProductAction(actionDb(), product.id);
-              if (!result.ok) redirect(`${HERE}?error=${encodeURIComponent(result.error)}`);
+              if (!result.ok) redirect(productError(result.error, product.id));
               redirect(`${HERE}?saved=1&deleted=1`);
             }
             return {

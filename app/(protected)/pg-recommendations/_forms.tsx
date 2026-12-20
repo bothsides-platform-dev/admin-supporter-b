@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { RecommendationOrder } from './RecommendationOrder';
 import { referenceBrand } from '@/lib/pg-customer-directory';
 import { customerCatalog, selectCustomers } from '@/lib/pg-customer-catalog';
@@ -18,6 +19,7 @@ const ERRORS: Record<string, string> = {
   INVALID_REFERENCES: '해당 PG사의 가맹점 목록에서 다시 선택해 주세요.',
   INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·연회비·등급별 요율과 적용 조건을 다시 봐주세요.',
   PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
+  ELIGIBILITY_IN_USE: '적용 중이거나 예약된 입점 제한이 있어 상품 추가, 이름이나 연결 업종 변경, 삭제를 할 수 없어요. 관련 PG사와 항목을 먼저 확인해 주세요. 제한을 중지하면 다시 적용할 때까지 해당 기준으로는 신청을 막지 않아요.',
   GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
   DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
   PRODUCT_NOT_FOUND: '해당 상품을 찾을 수 없어요. 새로고침해주세요.',
@@ -37,9 +39,23 @@ export const inputClass = 'w-full rounded border border-outline-variant bg-surfa
 export const primaryButtonClass = 'rounded bg-primary px-4 py-2 text-label-small text-on-primary hover:bg-primary/90';
 
 /** 리디렉트 뒤의 저장·오류 안내. `savedMessage` 는 화면마다 다른 성공 문구이고, `errors` 는 그 화면의 오류 문구로 기본 문구보다 먼저 찾는다. */
-export function Notices({ error, saved, savedMessage = '저장했어요.', errors }: { error?: string; saved?: string; savedMessage?: string; errors?: Record<string, string> }) {
+export function Notices({ error, saved, savedMessage = '저장했어요.', errors, restrictionNames = [] }: {
+  error?: string; saved?: string; savedMessage?: string; errors?: Record<string, string>;
+  restrictionNames?: (string | undefined)[];
+}) {
+  const names = [...new Set(restrictionNames.filter((name): name is string => !!name))];
   return <>
-    {error && <p role="alert" className="rounded border border-error px-4 py-3 text-body-small text-error">{errors?.[error] ?? ERRORS[error] ?? '저장하지 못했어요. 다시 시도해주세요.'}</p>}
+    {error && <p role="alert" className="rounded border border-error px-4 py-3 text-body-small text-error">
+      {errors?.[error] ?? ERRORS[error] ?? '저장하지 못했어요. 다시 시도해주세요.'}
+      {error === 'ELIGIBILITY_IN_USE' && <span className="mt-2 flex flex-wrap gap-x-4">
+        {(names.length ? names : ['']).map(name => (
+          <Link key={name} className="inline-flex min-h-11 items-center break-words text-primary underline underline-offset-4"
+            href={'/pg-recommendations/restrictions?view=products' + (name ? '&q=' + encodeURIComponent(name) : '')}>
+            {name ? '‘' + name + '’ 입점 제한 찾기' : 'PG사별 입점 제한 찾기'}
+          </Link>
+        ))}
+      </span>}
+    </p>}
     {saved && !error && <p role="status" className="rounded border border-outline-variant px-4 py-3 text-body-small text-on-surface">{savedMessage}</p>}
   </>;
 }

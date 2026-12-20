@@ -31,6 +31,7 @@ export * from './admin-followups';
 export * from './pg-recommendations';
 export * from './toss-product-categories';
 export * from './pg-matching';
+export * from './pg-eligibility';
 export * from './chat-conversations';
 export * from './chat-messages';
 export * from './chat-conversation-reads';
