@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { EligibilityChange } from '@/lib/server/actions/admin/pgEligibility';
 import {
   channelNames,
@@ -27,6 +27,7 @@ import {
 } from '@/lib/eligibility-editor';
 import { RuleSummary, ruleConfirmationDetails, ruleStatus } from './RuleSummary';
 import { Preview } from './Preview';
+import { ExpressionTags } from './ExpressionTags';
 import { box, primary, secondary, section } from './styles';
 
 const presets: Record<string, { name: string; value: QuestionDefinition }> = {
@@ -84,11 +85,13 @@ function QuestionFields({
   disallow,
   catalog,
   change,
+  children,
 }: {
   q: QuestionDefinition;
   disallow: string[];
   catalog: PreviewCatalog;
   change: (q: QuestionDefinition, d: string[]) => void;
+  children: ReactNode;
 }) {
   const update = (v: Partial<QuestionDefinition>) => change({ ...q, ...v }, disallow);
   const period = q.period;
@@ -160,17 +163,7 @@ function QuestionFields({
           onChange={(e) => update({ prompt: e.target.value })}
         />
       </label>
-      <p className="text-on-surface-variant">
-        표현은 쉼표나 줄바꿈으로 구분해 주세요. 예외는 일치한 구절에만 적용돼요.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Words title="질문할 표현과 별칭" value={q.triggers} onChange={(triggers) => update({ triggers })} />
-        <Words
-          title="질문하지 않을 예외 표현"
-          value={q.exceptions}
-          onChange={(exceptions) => update({ exceptions })}
-        />
-      </div>
+      {children}
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -316,6 +309,10 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
   const [pause, setPause] = useState<{ versions: string; reason: string; changed?: boolean }>();
   const [reason, explain] = useState('');
   const [templateKey, reset] = useState(0);
+  const [pendingExpression, setPendingExpression] = useState(false);
+  const expressionHint = pendingExpression
+    ? '유사어 관리에서 입력 중인 표현을 추가하거나 입력란을 비워 주세요.'
+    : undefined;
   const rule = d.rule;
   const pg = rows.find((r) => r.id === pgId)!;
   const published = pg.state.published.filter((r) => r.id === rule.id);
@@ -335,7 +332,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
   }
   const pauseReason = versions && pause?.versions === versions ? pause.reason : '';
   const conflict = conflictPending ? '화면 위에서 최신 판본을 먼저 불러와 주세요.' : undefined;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(d);
+  const dirty = pendingExpression || JSON.stringify(draft) !== JSON.stringify(d);
   const unsaved = dirty || !!(reason.trim() || publishReason.trim() || pauseReason.trim());
   const applied = published.find((p) => p.revision === rule.revision);
   const missing = [
@@ -345,16 +342,19 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
     !reason.trim() && '변경 사유',
   ].filter(Boolean);
   const valid = draftSchema.safeParse(d);
-  const saveIssue = missing.length
-    ? '초안 저장에 필요한 항목 · ' + missing.join(', ')
-    : !valid.success
-      ? '날짜와 질문, 보기, 예문의 입력 형식을 확인해 주세요.'
-      : saved && !dirty
-        ? '저장한 초안과 같아요.'
-        : undefined;
+  const saveIssue =
+    expressionHint ??
+    (missing.length
+      ? '초안 저장에 필요한 항목 · ' + missing.join(', ')
+      : !valid.success
+        ? '날짜와 질문, 보기, 예문의 입력 형식을 확인해 주세요.'
+        : saved && !dirty
+          ? '저장한 초안과 같아요.'
+          : undefined);
   const related = rows.filter((r) => r.id !== pgId).flatMap((r) => r.state.published);
   const problem =
-    !saved || dirty
+    expressionHint ??
+    (!saved || dirty
       ? '수정한 내용을 초안으로 저장한 뒤 적용해 주세요.'
       : applied
         ? applied.starts > kstDay()
@@ -363,7 +363,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
         : pg.state.profile.status === 'none'
           ? '자료 상태가 불가 항목 없음으로 기록돼 있어요. 수신 상태를 먼저 확인해 주세요.'
           : (releaseProblem(d, catalog, pgId, pg.state.published, related) ??
-            (!publishReason.trim() ? '적용 사유를 적어 주세요.' : undefined));
+            (!publishReason.trim() ? '적용 사유를 적어 주세요.' : undefined)));
   const reusable = rows.flatMap((r) =>
     r.state.published
       .filter((p) => p.question && effective(p, kstDay()))
@@ -426,9 +426,10 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
       <div className={section}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-title-small font-semibold">{saved ? draft.rule.title : '새 항목'}</h2>
-          <a href="#restriction-preview" className="text-primary underline underline-offset-4">
-            적용 전후 확인으로 이동
-          </a>
+          <div className="flex flex-wrap gap-3 text-primary underline underline-offset-4">
+            {q && <a href="#expression-tags">유사어 관리로 이동</a>}
+            <a href="#restriction-preview">적용 전후 확인으로 이동</a>
+          </div>
         </div>
         {published.map((version) => (
           <div key={version.revision} className="rounded bg-surface-container-low p-3">
@@ -447,6 +448,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
               onBlur={() => {
                 if (
                   saved ||
+                  pendingExpression ||
                   !rule.title.trim() ||
                   rule.target !== 'question' ||
                   JSON.stringify(rule.question) !== JSON.stringify(draft.rule.question)
@@ -583,10 +585,12 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
         {rule.channels.includes('signup') && catalog.partners.includes(pgId) && (
           <p>같은 제휴 주소를 쓰는 신규 즉시 견적에도 적용돼요.</p>
         )}
+        {expressionHint && <p className="text-on-surface-variant">{expressionHint}</p>}
         <label className="block">
           판정 기준
           <select
             className={box}
+            disabled={pendingExpression}
             value={rule.target}
             onChange={(e) => {
               const target = e.target.value as EligibilityRule['target'];
@@ -638,6 +642,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
           질문 불러오기
           <select
             className={box}
+            disabled={pendingExpression}
             value=""
             onChange={(e) => {
               const key = e.target.value;
@@ -700,18 +705,31 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
             {' '}빠진 표현 · {omitted.join(', ')}
           </p>
         )}
-        {rule.question && (
+        {q && (
           <QuestionFields
             key={templateKey}
-            q={rule.question}
+            q={q}
             disallow={rule.disallow}
             catalog={catalog}
             change={(question, disallow) => changeRule({ question, disallow })}
-          />
+          >
+            <ExpressionTags
+              draft={d}
+              live={published.find((r) => effective(r, kstDay()))}
+              original={draft.rule.question}
+              {...{ pgId, catalog, readOnly }}
+              onPending={(pending) => {
+                // Preserve the question this input belongs to when keeping a local edit after a conflict.
+                if (pending) set((current) => current ?? draft);
+                setPendingExpression(pending);
+              }}
+              onChange={(expressions) => changeRule({ question: { ...q, ...expressions } })}
+            />
+          </QuestionFields>
         )}
       </div>
       <div className={section}>
-        <h3 className="font-semibold" id="restriction-preview">
+        <h3 className="scroll-mt-20 font-semibold" id="restriction-preview">
           적용 전후 확인
         </h3>
         <p className="text-on-surface-variant">
@@ -752,6 +770,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 onClick={() =>
                   save({ op: 'draft', draft: d }, reason, () => {
                     set(undefined);
+                    reset((n) => n + 1);
                     explain('');
                   })
                 }

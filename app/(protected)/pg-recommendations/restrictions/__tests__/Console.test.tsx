@@ -2,7 +2,7 @@
 import '@/instrumentation-client';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { emptyState, newDraft, type State, type Revision } from '@/lib/eligibility-editor';
+import { checkSample, emptyState, newDraft, type State, type Revision } from '@/lib/eligibility-editor';
 import { useState } from 'react';
 import { Preview } from '../Preview';
 import { Directory, PgEditor } from '../Console';
@@ -61,6 +61,76 @@ afterEach(() => {
 });
 
 describe('PG별 자료와 항목 편집', () => {
+  it('입력 중인 표현을 보호하고 두 목록의 변경을 초안 저장 후 별도로 적용한다', async () => {
+    const state = initial();
+    const draft = state.drafts[0];
+    const q = draft.rule.question!;
+    draft.rule.channels = ['signup'];
+    draft.review = 'block';
+    draft.coverage = 'admission';
+    draft.source = '심사 기준표';
+    draft.note = '제휴 가입 제외';
+    draft.confirmed = draft.rule.starts;
+    draft.restricted.mainProducts = '피규어';
+    const questionId = checkSample(draft, 'testpg', catalog, draft.restricted).questions[0].id;
+    draft.restricted.productAnswers = [{ questionId, choices: [{ id: 'yes' }] }];
+    draft.normal.mainProducts = '수집용 모형 보관함';
+    editor(state);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    input(/^새 등록 표현$/, '수집용 모형');
+    click('항목을 추가해요');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(field(/^판정 기준/).disabled).toBe(true);
+    expect(field(/^질문 불러오기/).disabled).toBe(true);
+    input(/^초안 변경 사유/, '유사어와 예외 보강');
+    fireEvent.click(screen.getByRole('button', { name: /^예외 표현/ }));
+    input(/^새 예외 표현$/, '수집용 모형 보관함');
+    click('추가');
+    expect(screen.getByRole('button', { name: '초안을 저장해요' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: '검수를 마치고 적용해요' }).matches(':disabled')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /^등록 표현/ }));
+    expect(field(/^새 등록 표현$/).value).toBe('수집용 모형');
+    click('추가');
+    const updated = structuredClone(state);
+    updated.revision++;
+    updated.drafts[0].rule.revision++;
+    updated.drafts[0].rule.question!.triggers = ['수집용 모형', ...q.triggers];
+    updated.drafts[0].rule.question!.exceptions = ['수집용 모형 보관함', ...q.exceptions];
+    save.mockResolvedValueOnce({ ok: true, itemId: id, state: updated });
+    click('초안을 저장해요');
+    await screen.findByText(/초안을 저장했어요/);
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      pgId: 'testpg',
+      revision: 1,
+      reason: '유사어와 예외 보강',
+      change: {
+        op: 'draft',
+        draft: { ...draft, rule: { ...draft.rule, question: updated.drafts[0].rule.question } },
+      },
+    });
+    expect(screen.queryByRole('button', { name: '표현 변경 취소' })).toBeNull();
+    expect(screen.getByRole('button', { name: '수집용 모형 삭제' })).toBeTruthy();
+    input(/^적용 사유/, '정상 상품과 제외 예문 확인');
+    const publish = screen.getByRole('button', { name: '검수를 마치고 적용해요' });
+    expect(publish.matches(':disabled')).toBe(false);
+    input(/^새 등록 표현$/, '작성 중');
+    expect(publish.matches(':disabled')).toBe(true);
+    input(/^새 등록 표현$/, '');
+    save.mockResolvedValueOnce({
+      ok: true,
+      itemId: id,
+      state: { ...updated, revision: 3, published: [updated.drafts[0].rule] },
+    });
+    fireEvent.click(publish);
+    await screen.findByText('이미 적용한 판본이에요.');
+    expect(save).toHaveBeenLastCalledWith({
+      pgId: 'testpg',
+      revision: 2,
+      reason: '정상 상품과 제외 예문 확인',
+      change: { op: 'publish', id },
+    });
+  });
+
   it('저장과 적용의 필수 조건을 분리하고 판정 기준을 되돌리면 편집한 질문을 복원한다', () => {
     editor();
     input(/^전달받은 원문/, '');
@@ -397,7 +467,7 @@ it('기본 대화 별칭의 적용 범위와 같은 문구를 쓰는 다른 판�
   other.channels = ['signup'];
   s.published = [other];
   editor(s);
-  input(/질문할 표현과 별칭/, '유료 대화권, 랜덤챗');
+  click('채팅 삭제');
   expect(screen.getByText(/기본 표현을 빼도/).textContent).toContain('채팅');
   expect(screen.queryByText(/같은 질문이 두 번/)).toBeNull();
   fireEvent.change(screen.getByDisplayValue('AI와 대화하는 서비스'), { target: { value: 'AI 통화' } });
