@@ -467,8 +467,13 @@ function contactNote(name: string) {
   const label = text.replace(contactAddress, '');
   const key = comparisonKey(label);
   if (label !== text && (!key || key === '상담센터' || !key.replace(contactChannel, ''))) return true;
-  if (contactChannel.test(key) && /^가능(?:합니다|해요)?$/u.test(key.replace(contactChannel, '')))
-    return true;
+  const via = key.replace(/^주문은/u, '');
+  const tail = via.replace(contactChannel, '');
+  if (via !== tail) {
+    if (via !== key && !tail) return true;
+    if (/^(?:가능(?:합니다|해요)?|(?:주문을?)?받(?:습니다|아요|음|고있(?:습니다|어요)))$/u.test(tail))
+      return true;
+  }
   const head = key
     .replace(/^(?:가격|별도|도매|대량(?:구매|주문|(?=문의|상담))|무료|24시간)/u, '')
     .replace(contactChannel, '');
@@ -507,6 +512,10 @@ function contactSubject(name: string, restricted: Set<string>, knownNames: Set<s
     return subject(words[1]);
 }
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
+// Match a whole notice, never a prefix of a sale such as '무료 배송 케이크'.
+const offerNotice =
+  /^(?:무료(?:추첨|증정|배송)(?:행사|이벤트)?|배송은(?:무료|착불|택배로?|\d+일(?:이내)?))(?:입니다|이에요|예요)?$/u;
+const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다)?$|판매안함$/u;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
 // name. For a weak separator, look at its two neighbours, not the entire tail.
@@ -1006,16 +1015,11 @@ export function assessProducts(
           if (!items.has(subject)) items.set(subject, { name: subject, fromContact: true });
           continue;
         }
-        if (contactNote(name)) continue;
+        // Chat exceptions only suppress the chat question. A whole contact
+        // instruction can be omitted, but 'ChatGPT 이용권' is still a sale.
+        if (!describesSale(name) || offerNotice.test(key) || noSale.test(key)) continue;
       }
-      if (
-        segments.length < 2 ||
-        !meaningful(name) ||
-        genericChat(name) ||
-        hits(templates.chat, name).matched ||
-        /^(?:주문은|배송은|무료\s*(?:추첨|증정|배송))|판매하지\s*않|판매\s*안\s*함/u.test(name) ||
-        templates.chat.exceptions.some((phrase) => comparisonKey(name).includes(comparisonKey(phrase)))
-      )
+      if (segments.length < 2 || !meaningful(name) || genericChat(name) || hits(templates.chat, name).matched)
         continue;
       if (!items.has(key) || items.get(key)?.fromContact) items.set(key, { name, fromContact: false });
     }
@@ -1236,8 +1240,12 @@ export function assessProducts(
           titles.add(input.mainProducts);
       }
       if (option.detail) {
-        if (!detail || !describesSale(detail) || hits(q, detail).matched) {
+        if (!detail || !describesSale(detail)) {
           invalid.set(key, repeat);
+          continue;
+        }
+        if (hits(q, detail).matched) {
+          invalid.set(key, '앞에서 확인한 항목은 빼고 다른 상품이나 서비스의 이름만 적어 주세요.');
           continue;
         }
         raw.push(detail);

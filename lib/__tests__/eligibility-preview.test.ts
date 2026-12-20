@@ -46,6 +46,64 @@ const preview = (rules: EligibilityRule[], facts: ProductFacts = { mainProducts:
   previewRoutes({ rows, catalog, pgId, day: '2026-12-20', facts, policies: [{ pgId, rules }] });
 
 describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () => {
+  it('채팅 질문을 생략해도 추가 판매 상품의 업종을 확인한다', () => {
+    const facts = { mainProducts: '의류, ChatGPT 이용권', productOrigin: 'manual' as const, productId };
+    const first = preview([], facts);
+    expect(first.questions.map((q) => q.prompt)).toEqual(['‘ChatGPT 이용권’도 ‘의류’에 해당하나요?']);
+    const no = preview([], {
+      ...facts,
+      productAnswers: [{ questionId: first.questions[0].id, choices: [{ id: 'no' }] }],
+    });
+    expect(no.channels).toEqual({
+      consult: '후보 유지',
+      instant: '상담만 가능',
+      signup: '상담만 가능',
+      billing: '상담만 가능',
+    });
+    expect(preview([], { ...facts, mainProducts: '의류, 전화 02-123-4567 문자 가능' }).channels.instant).toBe(
+      '후보 유지',
+    );
+  });
+  it('최초 즉시 견적과 선택한 PG의 기존 견적 재확인을 구분한다', () => {
+    const otherRule: EligibilityRule = {
+      ...rule,
+      kind: 'conditional',
+      target: 'question',
+      targetId: undefined,
+      channels: ['instant'],
+      disallow: ['no'],
+      question: {
+        key: 'more-products',
+        prompt: '추가 상품은 무엇인가요?',
+        multi: false,
+        triggers: ['의류'],
+        exceptions: [],
+        choices: [
+          { id: 'no', label: '제한 품목' },
+          { id: 'other', label: '그 밖의 상품', detail: true },
+        ],
+      },
+    };
+    const sample = (target: string, answers?: ProductFacts['productAnswers']) =>
+      previewRoutes({
+        rows,
+        pgId: target,
+        day: '2026-12-20',
+        catalog: { ...catalog, candidates: { [groupId]: [pgId, other] } },
+        facts: { mainProducts: '의류', productOrigin: 'manual', productId, productAnswers: answers },
+        policies: [{ pgId: other, rules: [otherRule] }],
+      });
+    const first = sample(pgId);
+    expect(first.channels.instant).toBe('답변 확인 필요');
+    expect(first.instantRecheck).toBe('후보 유지');
+    expect(sample(other).instantRecheck).toBe('답변 확인 필요');
+    const answers = [
+      { questionId: first.questions[0].id, choices: [{ id: 'other', detail: '수제 비누, 카톡 문의' }] },
+    ];
+    expect(sample(pgId, answers).channels.instant).toBe('상담만 가능');
+    expect(sample(pgId, answers).instantRecheck).toBe('후보 유지');
+    expect(sample(other, answers).instantRecheck).toBe('상담만 가능');
+  });
   it.each(['수제 비누', '수제 비누, 카톡 문의', '수제 비누, 수제 비누', '수제 비누, 전화 010-1234-5678'])(
     'PG 추가 질문에 미등록 상품 하나와 문의를 적으면 상담만 열어 둔다 · %s',
     (detail) => {

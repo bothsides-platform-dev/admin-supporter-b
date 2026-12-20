@@ -29,8 +29,12 @@ export function previewRoutes({ rows, catalog, pgId, facts: input, day, policies
   const billing = catalog.billing.filter((id) => active.some((p) => p.pgId === id));
   const name = (id: string) => available.find((row) => row.id === id)?.name;
   const questions = new Map<string, PurchaserQuestion>();
-  const results = new Map<ProductPurpose, ReturnType<typeof productRoute>>();
-  const summary = (purpose: ProductPurpose) => {
+  // A new offer considers all candidates. A previously issued offer
+  // is checked again for its own PG when the buyer opens its link.
+  type Stage = ProductPurpose | 'instantRecheck';
+  const results = new Map<Stage, ReturnType<typeof productRoute>>();
+  const summary = (stage: Stage) => {
+    const purpose = stage === 'instantRecheck' ? 'instant' : stage;
     if (purpose === 'billing' && (billing.length !== 1 || billing[0] !== pgId)) return '연결 대상 아님';
     if (purpose === 'signup' && !catalog.partners.includes(pgId)) return '제휴 대상 아님';
     if (!name(pgId) && purpose !== 'entry') return '노출 대상 아님';
@@ -42,9 +46,10 @@ export function previewRoutes({ rows, catalog, pgId, facts: input, day, policies
         day,
         purpose,
         initialGroupId: facts.industryGroupId ?? null,
-        targetPgId: purpose === 'billing' || purpose === 'signup' ? pgId : undefined,
+        targetPgId:
+          stage === 'instantRecheck' || purpose === 'billing' || purpose === 'signup' ? pgId : undefined,
       });
-      results.set(purpose, result);
+      results.set(stage, result);
       const a = result.assessment;
       if (a.black) return '전체 접수 불가';
       if (a.error) return a.error;
@@ -75,6 +80,7 @@ export function previewRoutes({ rows, catalog, pgId, facts: input, day, policies
     signup: summary('signup'),
     billing: summary('billing'),
   };
+  const instantRecheck = summary('instantRecheck');
   const evidence = new Map<string, string>();
   const checks = [...results.values()].map(({ assessment }) => ({ assessment, individual: false }));
   // The actual result above always respects Black. Operators also need to see
@@ -110,5 +116,11 @@ export function previewRoutes({ rows, catalog, pgId, facts: input, day, policies
           exceptions,
       );
     }
-  return { entry, channels, questions: [...questions.values()], evidence: [...evidence.values()] };
+  return {
+    entry,
+    channels,
+    instantRecheck,
+    questions: [...questions.values()],
+    evidence: [...evidence.values()],
+  };
 }

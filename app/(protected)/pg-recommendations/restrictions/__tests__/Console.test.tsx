@@ -502,6 +502,44 @@ it('초안만 바뀐 검색어에 현재 적용 중인 다른 경로를 붙이�
   expect(screen.getByRole('table').textContent).toContain('초안·원문만 일치');
   expect(screen.getByRole('table').textContent).not.toContain('제휴 가입');
 });
+it('다른 PG의 조건으로 신규 제안과 기존 견적 재확인이 달라지면 결과를 나란히 설명한다', () => {
+  const state = initial();
+  const draft = state.drafts[0];
+  const pg = { ...row(state), id: crypto.randomUUID() };
+  const other = { id: crypto.randomUUID(), name: '다른 PG', status: 'active', state: emptyState() };
+  const groupId = crypto.randomUUID();
+  const product = { id: crypto.randomUUID(), groupId, name: '의류' };
+  draft.normal = {
+    mainProducts: product.name,
+    productOrigin: 'manual',
+    productId: product.id,
+    industryGroupId: groupId,
+  };
+  draft.rule.channels = ['instant'];
+  const rule = newDraft(crypto.randomUUID(), '의류', state.profile).rule;
+  other.state.published = [{ ...rule, channels: ['instant'] }];
+  const data = {
+    ...catalog,
+    products: [product],
+    groups: [{ id: groupId, name: '옷', black: false }],
+    white: [groupId],
+    candidates: { [groupId]: [pg.id, other.id] },
+  };
+  render(
+    <Preview
+      draft={draft}
+      pgId={pg.id}
+      rows={[pg, other]}
+      catalog={data}
+      sample="normal"
+      onChange={() => {}}
+    />,
+  );
+  expect(screen.getByRole('row', { name: /즉시 견적 제안/ }).textContent).toContain('답변 확인 필요');
+  expect(screen.getByRole('row', { name: /기존 견적 재확인/ }).textContent).toContain('후보 유지');
+  expect(screen.getByText(/이미 받은 견적의 가입 링크/)).toBeTruthy();
+});
+
 it('미리 보기에서 상품 선택 경위를 바꾸면 이전 답을 비우고 자동 분류를 정정할 수 있다', () => {
   const state = initial();
   const draft = state.drafts[0];

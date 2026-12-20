@@ -52,6 +52,21 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
   const parameters = { rows, catalog, pgId, facts, day: date };
   const before = previewRoutes({ ...parameters, policies: existing });
   const after = previewRoutes({ ...parameters, policies: updated });
+  const separateInstant =
+    before.instantRecheck !== before.channels.instant || after.instantRecheck !== after.channels.instant;
+  const routes = channels.flatMap((c) => {
+    const current = { key: c, label: channelNames[c], before: before.channels[c], after: after.channels[c] };
+    if (c !== 'instant' || !separateInstant) return [current];
+    return [
+      { ...current, label: '즉시 견적 제안' },
+      {
+        key: 'instantRecheck',
+        label: '기존 견적 재확인',
+        before: before.instantRecheck,
+        after: after.instantRecheck,
+      },
+    ];
+  });
   const questions = new Map(questionsFor(draft, pgId, catalog, facts).map((q) => [q.id, q]));
   for (const q of [...before.questions, ...after.questions]) questions.set(q.id, q);
   for (const answer of facts.productAnswers ?? []) {
@@ -258,22 +273,24 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
                     <td>{before.entry}</td>
                     <td>{after.entry}</td>
                   </tr>
-                  {channels.map((c) => (
-                    <tr key={c}>
-                      <th>{channelNames[c]}</th>
-                      <td>{before.channels[c]}</td>
-                      <td
-                        className={
-                          before.channels[c] !== after.channels[c] ? 'font-semibold text-primary' : ''
-                        }
-                      >
-                        {after.channels[c]}
+                  {routes.map((row) => (
+                    <tr key={row.key}>
+                      <th scope="row">{row.label}</th>
+                      <td>{row.before}</td>
+                      <td className={row.before !== row.after ? 'font-semibold text-primary' : ''}>
+                        {row.after}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {separateInstant && (
+              <p className="text-on-surface-variant">
+                즉시 견적을 처음 제안할 때는 모든 후보의 조건을 확인해요. 이미 받은 견적의 가입 링크를 열 때는
+                해당 PG사의 조건만 다시 확인해요.
+              </p>
+            )}
             {after.evidence.map((e, i) => (
               <p key={i} className="break-words">
                 {e}
