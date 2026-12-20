@@ -58,6 +58,31 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     });
     expect(result.evidence).toContain('의류 · 제외');
   });
+  it('직접 고른 예시와 한 미등록 품목은 확인 답에 따라 구분하고 PG 제한은 계속 적용한다', () => {
+    const run = (productAnswers?: ProductFacts['productAnswers'], rules: EligibilityRule[] = []) =>
+      previewRoutes({
+        rows,
+        catalog: {
+          ...catalog,
+          products: [{ ...catalog.products[0], examples: '티셔츠', keywords: ['원피스'] }],
+        },
+        pgId,
+        day: '2026-12-20',
+        facts: {
+          mainProducts: '티셔츠, 바지, 원피스',
+          productId,
+          productAnswers,
+        },
+        policies: [{ pgId, rules }],
+      });
+    const initial = run();
+    expect(initial.entry).toBe('답변 확인 필요');
+    expect(initial.questions).toHaveLength(1);
+    const answer = (id: 'yes' | 'no') => [{ questionId: initial.questions[0].id, choices: [{ id }] }];
+    expect(run(answer('yes')).channels.signup).toBe('후보 유지');
+    expect(run(answer('no')).channels.signup).toBe('상담만 가능');
+    expect(run(answer('yes'), [rule]).channels.signup).toBe('후보 제외');
+  });
   it('전체 접수 불가 업종에서도 PG 개별 규칙의 일치 근거는 구분해 보여준다', () => {
     const result = previewRoutes({
       rows,

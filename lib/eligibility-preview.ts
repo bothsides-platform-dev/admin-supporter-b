@@ -1,5 +1,5 @@
 import { isTestWorkspaceName } from './metrics/rules';
-import type { PgRow, PreviewCatalog } from './eligibility-editor';
+import { sampleFacts, type PgRow, type PreviewCatalog } from './eligibility-editor';
 import {
   assessProducts,
   type PgRules,
@@ -19,7 +19,8 @@ type PreviewInput = {
 
 /** Reuse the buyer decision on the public set of PGs for a new contract.
  * Fees, the application URL and other instant underwriting are checked by bidit. */
-export function previewRoutes({ rows, catalog, pgId, facts, day, policies }: PreviewInput) {
+export function previewRoutes({ rows, catalog, pgId, facts: input, day, policies }: PreviewInput) {
+  const facts = sampleFacts(catalog, input);
   const available = rows.filter((row) => row.status === 'active' && !isTestWorkspaceName(row.name));
   const active = available.map((row) => ({
     pgId: row.id,

@@ -324,3 +324,101 @@ it('같은 문서에서 뒤로 이동할 때 취소하면 편집 화면을 보�
     window.history.replaceState(null, '', initial);
   }
 });
+
+it('동료가 먼저 중지했다면 충돌을 풀기 전에 재확인하지 않고 숨은 사유로 이탈을 막지 않는다', async () => {
+  const s = liveState();
+  editor(s);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const latest = { ...s, revision: 2, pausedIds: [id], published: [] };
+  save.mockResolvedValueOnce({ ok: false, error: '다른 관리자가 먼저 중지했어요.', latest });
+  input(/^중지 사유/, '일시 중지');
+  click('적용을 중지해요');
+  await screen.findByText(/다른 관리자가 먼저 중지/);
+  const pause = screen.getByRole('button', { name: '적용을 중지해요' });
+  expect(pause.matches(':disabled')).toBe(true);
+  expect(document.getElementById('pause-rule-hint')?.textContent).toContain('최신 판본');
+  fireEvent.click(pause);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
+  click('최신 판본에서 내 입력을 이어가요');
+  expect(screen.queryByLabelText(/^중지 사유/)).toBeNull();
+  expect(document.querySelector('[data-pending-edit]')).toBeNull();
+  const leave = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(leave);
+  expect(leave.defaultPrevented).toBe(false);
+});
+
+it('히스토리 위치를 아는 브라우저에서는 매번 취소한 만큼 복귀하고 라우터에 두 이벤트를 전달하지 않는다', () => {
+  const initial = window.location.href;
+  const state = window.history.state;
+  const currentEntry = { index: 4 };
+  vi.stubGlobal('navigation', { currentEntry });
+  const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const navigated = vi.fn();
+  const move = (index: number, url: string) => {
+    currentEntry.index = index;
+    window.history.replaceState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+  window.history.replaceState(null, '', '/restrictions?pg=1');
+  const view = editor();
+  window.addEventListener('popstate', navigated);
+  try {
+    input(/항목마다 줄/, '저장하지 않은 목록');
+    for (const index of [2, 3, 5]) {
+      move(index, '/restrictions');
+      expect(go).toHaveBeenLastCalledWith(4 - index);
+      move(4, '/restrictions?pg=1');
+      expect(navigated).not.toHaveBeenCalled();
+      expect(field(/항목마다 줄/).value).toBe('저장하지 않은 목록');
+    }
+    expect(go).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledTimes(3);
+    confirm.mockReturnValue(true);
+    move(3, '/restrictions');
+    expect(navigated).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    window.removeEventListener('popstate', navigated);
+    window.history.replaceState(state, '', initial);
+    vi.unstubAllGlobals();
+  }
+});
+
+it('기본 대화 별칭의 적용 범위와 같은 문구를 쓰는 다른 판본의 영향 경로를 알려 준다', () => {
+  const s = initial();
+  s.drafts = [newDraft(id, '채팅', s.profile)];
+  const other = structuredClone(s.drafts[0].rule);
+  other.id = crypto.randomUUID();
+  other.title = '대화권';
+  other.channels = ['signup'];
+  s.published = [other];
+  editor(s);
+  input(/질문할 표현과 별칭/, '유료 대화권, 랜덤챗');
+  expect(screen.getByText(/기본 표현을 빼도/).textContent).toContain('채팅');
+  expect(screen.queryByText(/같은 질문이 두 번/)).toBeNull();
+  fireEvent.change(screen.getByDisplayValue('AI와 대화하는 서비스'), { target: { value: 'AI 통화' } });
+  const warning = screen.getByText(/같은 질문이 두 번/);
+  expect(warning.textContent).toContain('대상 PG · 대화권 (제휴 가입)');
+  expect(screen.queryByText(/기본 표현을 빼도/)).toBeNull();
+  expect(screen.getByText(/기본 대화 질문과 답을 공유하지/)).toBeTruthy();
+  input(/구매사에게 표시할 질문/, '영상 통화 비용을 결제하나요?');
+  expect(screen.queryByText(/같은 질문이 두 번/)).toBeNull();
+});
+
+it('미리 보기에 직접 입력한 업종도 판정하고 입력을 바꾸면 답만 다시 확인한다', () => {
+  const s = initial();
+  s.drafts[0].rule.channels = ['signup'];
+  editor(s);
+  input(/^제외할 판매 상품 예문/, '캐릭터 소품');
+  expect(screen.queryByText(/이 항목만 검사 · 답변 확인 필요/)).toBeNull();
+  input(/^제외 예문의 직접 입력 업종/, '피규어');
+  expect(screen.getByText(/이 항목만 검사 · 답변 확인 필요/)).toBeTruthy();
+  const yes = screen.getAllByRole('radio')[0];
+  fireEvent.click(yes);
+  expect(screen.getByText(/이 항목만 검사 · PG사 제외/)).toBeTruthy();
+  input(/^제외할 판매 상품 예문/, '소품');
+  expect(field(/^제외 예문의 직접 입력 업종/).value).toBe('피규어');
+  expect(screen.getByText(/이 항목만 검사 · 답변 확인 필요/)).toBeTruthy();
+});

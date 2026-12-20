@@ -27,8 +27,8 @@ beforeAll(async () => {
     CREATE TABLE pg_matching_policies(group_id uuid,policy jsonb);
     CREATE TABLE pg_matching_defaults(id text,policy jsonb);
     CREATE TABLE pg_recommendation_groups(id uuid,name text);
-    CREATE TABLE pg_recommendation_products(id uuid,name text,group_id uuid);
-    CREATE TABLE pg_eligibility_policies(pg_id uuid primary key,revision int,profile jsonb,drafts jsonb,published jsonb,updated_at timestamptz);
+    CREATE TABLE pg_recommendation_products(id uuid,name text,group_id uuid,examples text default '',keywords text[] default '{}');
+    CREATE TABLE pg_eligibility_policies(pg_id uuid primary key,revision int,profile jsonb,drafts jsonb,published jsonb,paused_ids uuid[] NOT NULL DEFAULT '{}',updated_at timestamptz);
     CREATE TABLE admin_audit_logs(id uuid primary key default gen_random_uuid(),actor text,action text,entity_type text,entity_id uuid,
       payload_json jsonb,occurred_at timestamptz default now());`);
   await db.query(
@@ -44,7 +44,7 @@ afterAll(async () => db.close());
 
 function readyDraft() {
   const draft = structuredClone(newDraft(randomUUID(), '채팅', emptyState().profile));
-  const facts = { mainProducts: '채팅' };
+  const facts = { mainProducts: '채팅', customIndustryName: '채팅' };
   const questionId = assessProducts(facts, { products: [], groups: [] }, [], kstDay()).questions[0].id;
   draft.rule.channels = ['signup'];
   draft.review = 'block';
@@ -138,6 +138,19 @@ describe('PG사별 검수와 적용', () => {
     expect((await listEligibility(pgId))?.rows.find((r) => r.id === pgId)?.state.pausedIds).toContain(id);
   });
 
+  it('감사 이력 보관 기간과 무관하게 중지한 항목을 보호하고 재적용하면 중지 상태를 해제한다', async () => {
+    const draft = readyDraft();
+    const id = draft.rule.id;
+    await save(0, { op: 'draft', draft });
+    await save(1, { op: 'publish', id });
+    expect(await save(2, { op: 'pause', id })).toMatchObject({ ok: true });
+    await db.exec('TRUNCATE admin_audit_logs');
+    expect((await listEligibility(pgId))?.rows.find((r) => r.id === pgId)?.state.pausedIds).toEqual([id]);
+    expect(await save(3, { op: 'discard', ids: [id] })).toMatchObject({ ok: false });
+    expect(await save(3, { op: 'publish', id })).toMatchObject({ ok: true, state: { pausedIds: [] } });
+    expect((await listEligibility(pgId))?.rows.find((r) => r.id === pgId)?.state.pausedIds).toEqual([]);
+  });
+
   it('표기가 다른 기존 자료는 원문과 검수 결과를 유지하며 변경점을 이력에 남긴다', async () => {
     const draft = readyDraft();
     await save(0, { op: 'draft', draft });
@@ -178,7 +191,7 @@ describe('PG사별 검수와 적용', () => {
     draft.confirmed = kstDay();
     draft.note = '사람과의 대화';
     const catalog = { products: [], groups: [] };
-    const input = { mainProducts: '채팅' };
+    const input = { mainProducts: '채팅', customIndustryName: '채팅' };
     const questionId = assessProducts(input, catalog, [], kstDay()).questions[0].id;
     draft.restricted = { ...input, productAnswers: [{ questionId, choices: [{ id: 'paid' }] }] };
     draft.normal = { mainProducts: '의류 판매, 문의는 채팅으로' };

@@ -18,7 +18,7 @@ const ERRORS: Record<string, string> = {
   INVALID_REFERENCES: '해당 PG사의 가맹점 목록에서 다시 선택해 주세요.',
   INVALID_INPUT: '입력한 내용을 확인해주세요. 이름·한 줄 요약·상세 설명·연회비·등급별 요율과 적용 조건을 다시 봐주세요.',
   PG_WORKSPACE_REQUIRED: 'PG사 목록이 바뀌었어요. 새로고침 후 다시 선택해주세요.',
-  ELIGIBILITY_IN_USE: '적용 중이거나 예약된 입점 제한에서 사용하고 있어요. 입점 제한 관리에서 연결된 규칙을 중지한 뒤 이름을 바꾸거나 삭제해 주세요.',
+  ELIGIBILITY_IN_USE: '적용 중이거나 예약된 입점 제한이 이 상품이나 업종에 연결돼 있어요. 이름·업종 연결을 바꾸거나 삭제하려면 입점 제한 관리에서 해당 규칙을 먼저 중지해 주세요.',
   GROUP_NOT_FOUND: '해당 업종을 찾을 수 없어요. 새로고침해주세요.',
   DUPLICATE_GROUP_NAME: '같은 이름의 업종이 이미 있어요.',
   PRODUCT_NOT_FOUND: '해당 상품을 찾을 수 없어요. 새로고침해주세요.',

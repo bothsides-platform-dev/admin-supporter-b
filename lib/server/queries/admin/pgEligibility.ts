@@ -37,6 +37,8 @@ export async function eligibilityCatalog(tx: EligibilityTx): Promise<PreviewCata
         id: pgRecommendationProducts.id,
         name: pgRecommendationProducts.name,
         groupId: pgRecommendationProducts.groupId,
+        examples: pgRecommendationProducts.examples,
+        keywords: pgRecommendationProducts.keywords,
       })
       .from(pgRecommendationProducts)
       .orderBy(asc(pgRecommendationProducts.name)),
@@ -86,32 +88,6 @@ export async function eligibilityCatalog(tx: EligibilityTx): Promise<PreviewCata
     partners: partners.filter((p) => signupPartnerKeys.some((key) => key === p.key)).map((p) => p.id),
   };
 }
-// Return only lifecycle flags. The actor, reason and snapshots stay behind audit.view.
-// A paused rule may subsequently have been republished. Its published version takes precedence.
-export async function pausedDrafts(tx: EligibilityTx, pgId?: string) {
-  const events = await tx
-    .select({
-      pgId: adminAuditLogs.entityId,
-      ruleId: sql<string | null>`${adminAuditLogs.payloadJson} #>> '{after,draft,rule,id}'`,
-    })
-    .from(adminAuditLogs)
-    .where(
-      and(
-        eq(adminAuditLogs.entityType, 'pg_eligibility'),
-        eq(adminAuditLogs.action, 'pg_eligibility.pause'),
-        pgId ? eq(adminAuditLogs.entityId, pgId) : undefined,
-      ),
-    );
-  const ids = new Map<string, Set<string>>();
-  for (const event of events) {
-    if (!event.ruleId) continue;
-    const group = ids.get(event.pgId) ?? new Set<string>();
-    group.add(event.ruleId);
-    ids.set(event.pgId, group);
-  }
-  return ids;
-}
-
 export async function listEligibility(
   selectedPgId?: string,
 ): Promise<{ rows: PgRow[]; catalog: PreviewCatalog } | null> {
@@ -133,12 +109,12 @@ export async function listEligibility(
           then ${pgEligibilityPolicies.drafts} else '[]'::jsonb end`
           : pgEligibilityPolicies.drafts,
         published: pgEligibilityPolicies.published,
+        pausedIds: pgEligibilityPolicies.pausedIds,
       })
       .from(workspaces)
       .leftJoin(pgEligibilityPolicies, eq(pgEligibilityPolicies.pgId, workspaces.id))
       .where(eq(workspaces.type, 'pg'))
       .orderBy(asc(workspaces.name));
-    const paused = await pausedDrafts(db, selectedPgId);
     return {
       rows: data.map(({ id, name, status, ...policy }) => ({
         id,
@@ -146,22 +122,18 @@ export async function listEligibility(
         status,
         state:
           policy.revision !== null
-            ? {
-                ...stateSchema.parse(policy),
-                pausedIds: [...(paused.get(id) ?? [])].filter(
-                  (ruleId) => !policy.published?.some((r) => r.id === ruleId),
-                ),
-              }
+            ? stateSchema.parse({
+                ...policy,
+                pausedIds: selectedPgId && id !== selectedPgId ? [] : policy.pausedIds,
+              })
             : emptyState(),
       })),
       catalog: await eligibilityCatalog(db),
     };
   } catch (error) {
-    if (
-      (error as { cause?: { code?: string } })?.cause?.code === '42P01' ||
-      (error as { code?: string })?.code === '42P01'
-    )
-      return null;
+    const err = error as { code?: string; cause?: { code?: string } };
+    const code = err?.cause?.code ?? err?.code;
+    if (code === '42P01' || code === '42703') return null;
     throw error;
   }
 }

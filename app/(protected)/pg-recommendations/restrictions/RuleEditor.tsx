@@ -4,6 +4,8 @@ import { useRef, useState } from 'react';
 import type { EligibilityChange } from '@/lib/server/actions/admin/pgEligibility';
 import {
   channelNames,
+  comparisonKey,
+  sameQuestion,
   channels,
   effective,
   kstDay,
@@ -43,6 +45,7 @@ type Props = {
   draft: Draft;
   saved: boolean;
   disabled: boolean;
+  conflictPending: boolean;
   readOnly: boolean;
   pgId: string;
   rows: PgRow[];
@@ -303,20 +306,26 @@ function QuestionFields({
   );
 }
 
-export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, readOnly }: Props) {
+export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, conflictPending, readOnly }: Props) {
   const [working, set] = useState<Draft>();
   const d = working ?? draft;
   const byTarget = useRef<
     Partial<Record<EligibilityRule['target'], Pick<EligibilityRule, 'targetId' | 'question' | 'disallow'>>>
   >({});
   const [publishReason, setPublishReason] = useState('');
-  const [pauseReason, setPauseReason] = useState('');
+  const [pause, setPause] = useState<{ versions: string; reason: string }>();
   const [reason, explain] = useState('');
   const [templateKey, reset] = useState(0);
   const rule = d.rule;
   const pg = rows.find((r) => r.id === pgId)!;
   const published = pg.state.published.filter((r) => r.id === rule.id);
   const toPause = published.filter((r) => ruleStatus(r) !== '기간 종료');
+  const versions = toPause
+    .map((r) => r.revision)
+    .sort()
+    .join(',');
+  const pauseReason = versions && pause?.versions === versions ? pause.reason : '';
+  const conflict = conflictPending ? '화면 위에서 최신 판본을 먼저 불러와 주세요.' : undefined;
   const dirty = JSON.stringify(draft) !== JSON.stringify(d);
   const unsaved = dirty || !!(reason.trim() || publishReason.trim() || pauseReason.trim());
   const applied = published.find((p) => p.revision === rule.revision);
@@ -359,15 +368,35 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
     reset((n) => n + 1);
     changeRule({ question: q, disallow: q ? [q.choices[0].id] : [] });
   };
-  const shared = rows.flatMap((row) =>
-    row.state.published
-      .filter(
-        (r) => r.question && r.question.key === rule.question?.key && (r.id !== rule.id || row.id !== pgId),
+  const q = rule.question;
+  const relatedQuestions = q
+    ? rows.flatMap((row) =>
+        row.state.published.flatMap((other) => {
+          if (
+            !other.question ||
+            (other.id === rule.id && row.id === pgId) ||
+            (other.ends && (other.ends < rule.starts || other.ends < kstDay())) ||
+            (rule.ends && other.starts > rule.ends)
+          )
+            return [];
+          const label =
+            row.name +
+            ' · ' +
+            other.title +
+            ' (' +
+            other.channels.map((c) => channelNames[c]).join(', ') +
+            ')';
+          return [{ label, question: other.question }];
+        }),
       )
-      .map(
-        (r) => row.name + ' · ' + r.title + ' (' + r.channels.map((c) => channelNames[c]).join(', ') + ')',
-      ),
-  );
+    : [];
+  const shared = relatedQuestions.filter((other) => q && sameQuestion(q, other.question)).map((other) => other.label);
+  const repeated = relatedQuestions
+    .filter((other) => q && q.prompt.trim() === other.question.prompt.trim() && !sameQuestion(q, other.question))
+    .map((other) => other.label);
+  const chat = q?.key === 'chat' && rule.target === 'question';
+  const aliases = new Set(q?.triggers.map(comparisonKey));
+  const omitted = chat ? templates.chat.triggers.filter((t) => !aliases.has(comparisonKey(t))) : [];
   const values = ['original', 'source', 'confirmed', 'owner', 'next', 'note', 'conflict'] as const;
   const labels = {
     original: '전달받은 원문',
@@ -648,6 +677,20 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
             같은 질문을 쓰는 항목 · {shared.join(' / ')}. 변경 내용은 이 항목을 검수해 적용한 뒤에만 반영돼요.
           </p>
         )}
+        {repeated.length > 0 && (
+          <p role="status" className="text-error">
+            질문 문구는 같고 보기나 적용 조건이 달라 구매사에게 같은 질문이 두 번 나올 수 있어요.{' '}
+            {repeated.join(' / ')}. 같은 답을 쓰려면 기존 질문을 선택해 주세요. 다른 내용이라면 질문 문구도 바꿔 주세요.
+          </p>
+        )}
+        {chat && q && omitted.length > 0 && (
+          <p role="status" className="text-on-surface-variant">
+            {sameQuestion(q, templates.chat)
+              ? '기본 표현을 빼도 구매사가 기본 질문에 답하면 이 항목을 적용해요. 이 PG사에서 예외로 둘 표현은 아래 예외에 등록해 주세요.'
+              : '이 판본은 기본 대화 질문과 답을 공유하지 않아요. 뺀 표현에서도 확인하려면 질문할 표현에 다시 넣어 주세요.'}
+            {' '}빠진 표현 · {omitted.join(', ')}
+          </p>
+        )}
         {rule.question && (
           <QuestionFields
             key={templateKey}
@@ -690,11 +733,11 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 />
               </label>
               <p role="status" id="save-rule-hint">
-                {saveIssue ?? '저장한 초안은 검수 후 적용해야 추천에 반영돼요.'}
+                {conflict ?? saveIssue ?? '저장한 초안은 검수 후 적용해야 추천에 반영돼요.'}
               </p>
               <button
                 type="button"
-                disabled={!!saveIssue}
+                disabled={conflictPending || !!saveIssue}
                 aria-describedby="save-rule-hint"
                 className={secondary}
                 onClick={() =>
@@ -719,7 +762,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 />
               </label>
               <p role="status" id="apply-rule-hint">
-                {problem ??
+                {conflict ?? problem ??
                   (rule.starts > kstDay()
                     ? rule.starts + '부터 적용할 수 있어요.'
                     : '예문 검사를 통과했어요. 지금 적용할 수 있어요.')}
@@ -727,7 +770,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
               <button
                 type="button"
                 className={primary}
-                disabled={!!problem}
+                disabled={conflictPending || !!problem}
                 aria-describedby="apply-rule-hint"
                 onClick={() =>
                   save({ op: 'publish', id: rule.id }, publishReason, () => setPublishReason(''))
@@ -743,7 +786,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
               <p id="pause-rule-hint">
                 현재 적용 중인 판본과 예약을 함께 중지해요.{' '}
                 {dirty && '편집한 내용은 저장하지 않고 화면에 유지해요. '}
-                {!pauseReason.trim() && '중지 사유를 적어 주세요.'}
+                {conflict ?? (!pauseReason.trim() && '중지 사유를 적어 주세요.')}
               </p>
               <label className="block">
                 중지 사유 (필수)
@@ -751,13 +794,13 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                   className={box}
                   value={pauseReason}
                   maxLength={500}
-                  onChange={(e) => setPauseReason(e.target.value)}
+                  onChange={(e) => setPause({ versions, reason: e.target.value })}
                 />
               </label>
               <button
                 type="button"
                 className={secondary + ' text-error'}
-                disabled={!pauseReason.trim()}
+                disabled={conflictPending || !pauseReason.trim()}
                 aria-describedby="pause-rule-hint"
                 onClick={() => {
                   const message = [
@@ -767,7 +810,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                     ...(dirty ? ['편집한 내용은 저장하지 않고 화면에 유지해요.'] : []),
                   ].join('\n\n');
                   if (window.confirm(message))
-                    save({ op: 'pause', id: rule.id }, pauseReason, () => setPauseReason(''));
+                    save({ op: 'pause', id: rule.id }, pauseReason, () => setPause(undefined));
                 }}
               >
                 적용을 중지해요

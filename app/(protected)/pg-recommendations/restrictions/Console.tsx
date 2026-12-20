@@ -778,7 +778,7 @@ export function PgEditor({
           />
         </div>
       )}
-      <fieldset className="min-w-0 space-y-3" disabled={!canEdit || busy}>
+      <fieldset className="min-w-0 space-y-3" disabled={!canEdit || busy || !!latest}>
         <Profile key={'profile' + reset.profile} initial={data.profile} save={save} />
         {canEdit ? (
           <ImportItems
@@ -820,7 +820,7 @@ export function PgEditor({
           {canEdit && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !!latest}
               className={secondary + ' w-full'}
               onClick={() => {
                 if (!canLeave()) return;
@@ -837,7 +837,7 @@ export function PgEditor({
           )}
           {canEdit && removable.length > 0 && (
             <fieldset
-              disabled={busy}
+              disabled={busy || !!latest}
               data-pending-edit={discardReason.trim() ? 'discard' : undefined}
               className="min-w-0 space-y-2 rounded border border-outline-variant p-3 text-body-small"
             >
@@ -889,7 +889,7 @@ export function PgEditor({
                       <input
                         type="checkbox"
                         aria-label={d.rule.title + ' 삭제 선택'}
-                        disabled={busy}
+                        disabled={busy || !!latest}
                         checked={selected.includes(d.rule.id)}
                         onChange={(e) =>
                           mark(
@@ -903,7 +903,7 @@ export function PgEditor({
                   )}
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !!latest}
                     className="min-w-0 flex-1 space-y-2 rounded px-3 py-3 text-left hover:bg-surface-container-low aria-pressed:bg-surface-container"
                     aria-pressed={item === d.rule.id}
                     onClick={() => {
@@ -938,6 +938,7 @@ export function PgEditor({
             catalog={catalog}
             save={save}
             disabled={!canEdit || busy}
+            conflictPending={!!latest}
             readOnly={!canEdit}
           />
         ) : (
@@ -964,7 +965,7 @@ export function PgEditor({
                   <button
                     className={secondary}
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !!latest}
                     onClick={() =>
                       save(
                         { op: 'restore', historyId: h.id },

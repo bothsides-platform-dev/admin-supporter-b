@@ -9,19 +9,24 @@ export async function lockEligibilityCatalog(tx: Pick<DB, 'execute'>) {
   await tx.execute(sql`select pg_advisory_xact_lock(7341,20261220)`);
 }
 
-export async function isEligibilityReference(
+// A move affects the product, its previous industry, and its new industry.
+// Check the entire changed set in one pass, including scheduled rules and linked choices.
+export async function hasEligibilityReferences(
   tx: Pick<DB, 'select'>,
-  target: 'product' | 'industry',
-  id: string,
+  { products = [], industries = [] }: { products?: string[]; industries?: (string | null)[] },
 ) {
+  const productIds = new Set(products);
+  const industryIds = new Set(industries.filter((id) => id !== null));
+  if (!productIds.size && !industryIds.size) return false;
   const today = kstDay();
   const policies = await tx.select({ rules: pgEligibilityPolicies.published }).from(pgEligibilityPolicies);
   return policies.some(({ rules }) =>
     rules.some((rule) => {
       if (rule.ends && rule.ends < today) return false;
       return (
-        (rule.target === target && rule.targetId === id) ||
-        (target === 'product' && rule.question?.choices.some((choice) => choice.productId === id))
+        (rule.target === 'industry' && !!rule.targetId && industryIds.has(rule.targetId)) ||
+        (rule.target === 'product' && !!rule.targetId && productIds.has(rule.targetId)) ||
+        rule.question?.choices.some((choice) => !!choice.productId && productIds.has(choice.productId))
       );
     }),
   );

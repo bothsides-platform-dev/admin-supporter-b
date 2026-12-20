@@ -1,6 +1,6 @@
 'use server';
 
-import { isEligibilityReference, lockEligibilityCatalog } from './eligibility-references';
+import { hasEligibilityReferences, lockEligibilityCatalog } from './eligibility-references';
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -50,7 +50,7 @@ export async function savePgRecommendationProductAction(db: DB, input: z.input<t
 
   try {
     const result: SaveResult = await db.transaction(async (tx: DB) => {
-      if (inputId) await lockEligibilityCatalog(tx);
+      if (inputId || values.groupId) await lockEligibilityCatalog(tx);
       const fieldsOf = {
         name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, examples: pgRecommendationProducts.examples,
         keywords: pgRecommendationProducts.keywords, groupId: pgRecommendationProducts.groupId, sortOrder: pgRecommendationProducts.sortOrder,
@@ -59,7 +59,14 @@ export async function savePgRecommendationProductAction(db: DB, input: z.input<t
         ? (await tx.select(fieldsOf).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, inputId)).limit(1))[0]
         : null;
       if (inputId && !before) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
-      if (inputId && before.name !== values.name && await isEligibilityReference(tx, 'product', inputId))
+      const previousGroup: string | null = before?.groupId ?? null;
+      const moved = previousGroup !== values.groupId;
+      if (
+        await hasEligibilityReferences(tx, {
+          products: inputId && (moved || before.name !== values.name) ? [inputId] : [],
+          industries: moved ? [previousGroup, values.groupId] : [],
+        })
+      )
         return { ok: false, error: 'ELIGIBILITY_IN_USE' };
       if (values.groupId) {
         const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, values.groupId));
@@ -94,7 +101,13 @@ export async function deletePgRecommendationProductAction(db: DB, productId: str
   if (!z.string().uuid().safeParse(productId).success) return { ok: false, error: 'INVALID_INPUT' };
   const result: Result = await db.transaction(async (tx: DB) => {
     await lockEligibilityCatalog(tx);
-    if (await isEligibilityReference(tx, 'product', productId))
+    const [current] = await tx
+      .select({ groupId: pgRecommendationProducts.groupId })
+      .from(pgRecommendationProducts)
+      .where(eq(pgRecommendationProducts.id, productId))
+      .for('update');
+    if (!current) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
+    if (await hasEligibilityReferences(tx, { products: [productId], industries: [current.groupId] }))
       return { ok: false, error: 'ELIGIBILITY_IN_USE' };
     const [product] = await tx.delete(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, productId))
       .returning({
@@ -123,17 +136,38 @@ export async function setPgRecommendationGroupProductsAction(db: DB, input: z.in
   const { groupId } = parsed.data;
   const productIds = [...new Set(parsed.data.productIds)];
   const result: Result = await db.transaction(async (tx: DB) => {
+    await lockEligibilityCatalog(tx);
     const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, groupId)).for('update');
     if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
-    const found = productIds.length
-      ? await tx.select({ id: pgRecommendationProducts.id, groupId: pgRecommendationProducts.groupId }).from(pgRecommendationProducts).where(inArray(pgRecommendationProducts.id, productIds)).orderBy(pgRecommendationProducts.id).for('update')
+    const found: { id: string; groupId: string | null }[] = productIds.length
+      ? await tx
+          .select({ id: pgRecommendationProducts.id, groupId: pgRecommendationProducts.groupId })
+          .from(pgRecommendationProducts)
+          .where(inArray(pgRecommendationProducts.id, productIds))
+          .orderBy(pgRecommendationProducts.id)
+          .for('update')
       : [];
     if (found.length !== productIds.length) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
-    const before = await tx.select({ id: pgRecommendationProducts.id }).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.groupId, groupId));
+    const before: { id: string }[] = await tx
+      .select({ id: pgRecommendationProducts.id })
+      .from(pgRecommendationProducts)
+      .where(eq(pgRecommendationProducts.groupId, groupId));
     // 다른 업종에서 옮겨 온 상품의 이전 업종. 옮겨 간 쪽 업종에는 기록이 따로 남지 않으므로 여기에 적는다.
-    const movedFrom = Object.fromEntries(found
-      .filter((row: { groupId: string | null }) => row.groupId && row.groupId !== groupId)
-      .map((row: { id: string; groupId: string }) => [row.id, row.groupId]));
+    const added = found.filter((row) => row.groupId !== groupId);
+    const requested = new Set(productIds);
+    const removed = before.filter((row) => !requested.has(row.id));
+    const changed = [...added, ...removed].map((p) => p.id);
+    if (
+      changed.length &&
+      (await hasEligibilityReferences(tx, {
+        products: changed,
+        industries: [groupId, ...added.map((p) => p.groupId)],
+      }))
+    )
+      return { ok: false, error: 'ELIGIBILITY_IN_USE' };
+    const movedFrom = Object.fromEntries(
+      added.filter((row) => row.groupId).map((row) => [row.id, row.groupId]),
+    );
     await tx.update(pgRecommendationProducts).set({ groupId: null, updatedAt: new Date() }).where(
       productIds.length
         ? and(eq(pgRecommendationProducts.groupId, groupId), notInArray(pgRecommendationProducts.id, productIds))

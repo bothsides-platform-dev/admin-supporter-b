@@ -92,11 +92,12 @@ export const stateSchema = z.object({
   profile: profileSchema,
   drafts: z.array(draftSchema).max(500),
   published: publishedSchema,
+  // Server-owned lifecycle state. Client edits cannot clear a previous publication.
+  pausedIds: z.array(z.uuid()).max(500).default([]),
 });
-// Projection only. A paused rule remains protected even if it has no published versions.
-export type State = z.infer<typeof stateSchema> & { pausedIds?: string[] };
+export type State = z.infer<typeof stateSchema>;
 export function emptyState(): State {
-  return { revision: 0, profile: profileSchema.parse({}), drafts: [], published: [] };
+  return { revision: 0, profile: profileSchema.parse({}), drafts: [], published: [], pausedIds: [] };
 }
 export function newDraft(id: string, title: string, profile: Receipt): Draft {
   const name = title.replace(/^\[분류 [^\]]+\]\s*/, '').trim();
@@ -150,9 +151,24 @@ export function importDiff(drafts: Draft[], raw: string) {
     missing: [...seen].filter(([k]) => !unique.has(k)).map(([, v]) => v),
   };
 }
+// Use the same industry fields as a buyer who chose a catalog product or typed a name.
+// The question identifier includes these fields, so publication must check the same input.
+export function sampleFacts(catalog: Catalog, facts: ProductFacts): ProductFacts {
+  const mainProducts = facts.mainProducts.trim();
+  const product = catalog.products.find((p) => p.id === facts.productId);
+  const industryGroupId = facts.industryGroupId ?? product?.groupId ?? undefined;
+  const custom = facts.customIndustryName?.trim().replace(/\s+/g, ' ');
+  return {
+    ...facts,
+    mainProducts,
+    productOrigin: facts.productOrigin ?? (product ? 'manual' : undefined),
+    industryGroupId,
+    customIndustryName: industryGroupId ? undefined : custom || (product?.name ?? mainProducts).slice(0, 100),
+  };
+}
 export function checkSample(draft: Draft, pgId: string, catalog: Catalog, facts: ProductFacts) {
   const date = draft.rule.starts;
-  return assessProducts(facts, catalog, [{ pgId, rules: [draft.rule] }], date);
+  return assessProducts(sampleFacts(catalog, facts), catalog, [{ pgId, rules: [draft.rule] }], date);
 }
 export function releaseProblem(
   draft: Draft,

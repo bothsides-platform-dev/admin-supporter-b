@@ -107,7 +107,7 @@ export const productFactsSchema = z
   .strict();
 export type ProductFacts = z.infer<typeof productFactsSchema>;
 export type Catalog = {
-  products: { id: string; name: string; groupId: string | null }[];
+  products: { id: string; name: string; groupId: string | null; examples?: string; keywords?: string[] }[];
   groups: { id: string; name: string; black: boolean }[];
 };
 export type PurchaserQuestion = {
@@ -371,6 +371,18 @@ function displayKey(value: string) {
   for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
   return (h >>> 0).toString(36);
 }
+// Triggers and exceptions govern discovery, not the meaning of a confirmed answer.
+function choiceIdentity(q: QuestionDefinition) {
+  return q.choices.map((c) => [c.id, c.label, c.detail || undefined, c.productId]);
+}
+function recheckFields(q: QuestionDefinition) {
+  return q.recheckOn?.length ? [...new Set(q.recheckOn)].sort() : undefined;
+}
+export function sameQuestion(a: QuestionDefinition, b: QuestionDefinition) {
+  const meaning = (q: QuestionDefinition) =>
+    JSON.stringify([q.key, q.prompt, q.multi, q.period, choiceIdentity(q), recheckFields(q)]);
+  return meaning(a) === meaning(b);
+}
 function questionId(q: QuestionDefinition, input: ProductFacts) {
   return (
     'q-' +
@@ -381,13 +393,13 @@ function questionId(q: QuestionDefinition, input: ProductFacts) {
         q.multi,
         q.period,
         q.period ? input.conditions?.deliveryPeriod : undefined,
-        q.choices.map((c) => [c.id, c.label, c.detail, c.productId]),
+        choiceIdentity(q),
         input.mainProducts.trim(),
         input.productId,
         input.productOrigin,
         input.industryGroupId,
         input.customIndustryName?.trim(),
-        q.recheckOn?.map((field) => [field, input.conditions?.[field]]),
+        recheckFields(q)?.map((field) => [field, input.conditions?.[field]]),
       ]),
     )
   );
@@ -416,11 +428,15 @@ function hits(q: QuestionDefinition, text: string) {
   return { required, matched: required.length > 0 || q.triggers.some(has) };
 }
 
-// A suffix inside 사과 or 치과 is not evidence of a list. Keep examples inside
-// brackets and compact spellings such as A/S intact, including in direct links.
+// These standalone nouns also look like a short catalog name + the particle 과.
+// A catalog name is stronger evidence than a suffix, even when the next word is a product.
+const ambiguousNoun = /^(?:약과|안과|학과|단과|성과|외과|내과|정형외과|정신건강의학과)$/u;
+const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
+
+// Treat punctuation inside a price, abbreviation or compound as part of the
+// name. For a weak separator, look at its two neighbours, not the entire tail.
 function splitProductList(text: string, knownNames: Set<string>) {
-  const parts: string[] = [];
-  let start = 0;
+  const cuts: { index: number; token: string }[] = [];
   let depth = 0;
   for (const match of text.matchAll(/[（(［\[【）)］\]】,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
     const token = match[0];
@@ -434,29 +450,62 @@ function splitProductList(text: string, knownNames: Set<string>) {
     }
     if (depth) continue;
     const i = match.index;
-    const left = text.slice(start, i).trim();
-    const right = text.slice(i + token.length).trim();
-    if (token === '/' && /(?:^|\s)a$/i.test(left) && /^s\b/i.test(right)) continue;
-    const particle = token === '와' || token === '과';
-    if (particle && /[가-힣]$/.test(left)) {
-      // A Hangul syllable with a final consonant takes 과, otherwise 와.
-      const hasFinal = (left.charCodeAt(left.length - 1) - 0xac00) % 28 !== 0;
+    const prev = text[i - 1] ?? '';
+    const next = text[i + 1] ?? '';
+    if (',，'.includes(token) && /\p{N}/u.test(prev) && /\p{N}/u.test(next)) continue;
+    if (token === '+' && (prev === '+' || next === '+' || (/\p{N}/u.test(prev) && /\s/.test(next)))) continue;
+    if (token === '/' && /(?:^|\s)a\s*$/i.test(text.slice(0, i)) && /^\s*s\b/i.test(text.slice(i + 1)))
+      continue;
+    if ((token === '과' || token === '와') && /[가-힣]/.test(prev)) {
+      const hasFinal = (prev.charCodeAt(0) - 0xac00) % 28 !== 0;
       if (hasFinal !== (token === '과')) continue;
+      const noun = text
+        .slice(0, i + 1)
+        .split(/[\s,，·+&/]/u)
+        .at(-1)!;
+      if (ambiguousNoun.test(noun) || knownNames.has(comparisonKey(noun))) continue;
     }
-    const joined =
-      particle || ('/&+'.includes(token) && !/\s/.test(text[i - 1] ?? '') && !/\s/.test(text[i + 1] ?? ''));
-    if (joined) {
-      const named = (s: string) =>
-        knownNames.has(comparisonKey(s.replace(/\s*(?:판매|판매중|팝니다)$/, ''))) ||
-        hits(templates.chat, s).required.length > 0;
-      if (!named(left) && !named(right)) continue;
+    cuts.push({ index: i, token });
+  }
+  const parts: string[] = [];
+  let start = 0;
+  const named = (s: string) => knownNames.has(comparisonKey(s.replace(salesSuffix, '')));
+  for (const [pos, { index, token }] of cuts.entries()) {
+    const left = text.slice(start, index).trim();
+    const right = text.slice(index + 1, cuts[pos + 1]?.index).trim();
+    if (token === '와' || token === '과' || token === '·' || token === '+') {
+      const bothKnown = named(left) && named(right);
+      const paid = hits(templates.chat, left).required.length || hits(templates.chat, right).required.length;
+      // Explicit sales phrases such as "맞춤 제작 팔찌와 의류 판매" and
+      // "의류와 개인 맞춤 자수" can include one unregistered item.
+      const listed =
+        (token === '와' || token === '과') &&
+        ((named(left) && /\s/.test(right)) || (named(right) && salesSuffix.test(right)));
+      if (!bothKnown && !paid && !listed) continue;
     }
+    if (
+      '/&'.includes(token) &&
+      !/\s/.test(text[index - 1] ?? '') &&
+      !/\s/.test(text[index + 1] ?? '') &&
+      !named(left) &&
+      !named(right)
+    )
+      continue;
     if (left) parts.push(left);
-    start = i + token.length;
+    start = index + 1;
   }
   const last = text.slice(start).trim();
   if (last) parts.push(last);
   return parts;
+}
+
+// Examples/keywords only explain a buyer's explicit selection. Never use them
+// to infer a product, displace an exact catalog entry or unconditionally block.
+function unambiguousExamples(selected: Catalog['products'][number], products: Catalog['products']) {
+  const terms = (p: Catalog['products'][number]) =>
+    [...(p.examples ?? '').split(','), ...(p.keywords ?? [])].map(comparisonKey).filter(Boolean);
+  const others = new Set(products.filter((p) => p.id !== selected.id).flatMap(terms));
+  return { unique: new Set(terms(selected).filter((word) => !others.has(word))), others };
 }
 
 export type ProductAssessment = ProductCheck & {
@@ -605,13 +654,21 @@ export function assessProducts(
   // A conjunction can name two different products even when the search UI
   // selected just one. Match complete segments, never arbitrary substrings.
   const knownNames = new Set([...catalog.products, ...catalog.groups].map((p) => comparisonKey(p.name)));
+  const listedBlackProducts = new Set<string>();
+  const listedBlackGroups = new Map<string, QuestionDefinition>();
   const registerSegments = (text: string) => {
     // Compound catalog names can themselves contain punctuation.
     if (knownNames.has(comparisonKey(text))) return;
     const segments = splitProductList(text, knownNames);
     if (segments.length < 2) return;
+    const examples =
+      original?.groupId && input.productOrigin === 'manual' && text === input.mainProducts
+        ? unambiguousExamples(original, catalog.products)
+        : undefined;
+    let explained = 0;
+    let unlisted = '';
     for (const segment of segments) {
-      const name = segment.replace(/\s*(?:판매|판매중|팝니다)$/, '').trim();
+      const name = segment.replace(salesSuffix, '').trim();
       if (
         !meaningful(name) ||
         genericChat(name) ||
@@ -622,17 +679,51 @@ export function assessProducts(
         templates.chat.exceptions.some((phrase) => comparisonKey(name).includes(comparisonKey(phrase)))
       )
         continue;
-      const product = catalog.products.find((p) => comparisonKey(p.name) === comparisonKey(name));
-      const group = catalog.groups.find((g) => comparisonKey(g.name) === comparisonKey(name));
-      // A Black name inside prose still needs an explicit answer below.
-      if (group?.black || groups.get(product?.groupId ?? '')?.black) continue;
+      const key = comparisonKey(name);
+      const product = catalog.products.find((p) => comparisonKey(p.name) === key);
+      const group = catalog.groups.find((g) => comparisonKey(g.name) === key);
+      // A listed name still needs confirmation. Keep exact matches even when
+      // a product is too short for substring matching or only the group exists.
+      if (product?.groupId && groups.get(product.groupId)?.black) {
+        listedBlackProducts.add(product.id);
+        continue;
+      }
+      if (group?.black) {
+        const q = yesNoQuestion(
+          'listed-group-' + group.id,
+          '‘' + group.name + '’ 업종의 상품도 함께 판매하나요?',
+          [],
+        );
+        q.choices[0].requiredBy = [group.name + ' 판매'];
+        if (!listedBlackGroups.has(group.id)) listedBlackGroups.set(group.id, q);
+        continue;
+      }
       if (product) trackProduct(product);
       else if (group) trackGroup(group.id);
-      if (!product?.groupId && !group) unresolved.add(comparisonKey(name));
+      if (!product?.groupId && !group) {
+        if (!product && examples?.unique.has(key)) explained++;
+        else {
+          unresolved.add(key);
+          if (!product && examples && !examples.others.has(key)) unlisted = name;
+        }
+      }
       titles.add(product?.name ?? group?.name ?? name);
     }
+    // A single unmatched item alongside exact examples can be confirmed.
+    // An existing catalog link or a conflicting keyword is never overridden.
+    if (original && unlisted && explained === segments.length - 1 && !rawHits.matched) {
+      const prompt = '‘' + unlisted + '’도 ‘' + original.name + '’에 해당하나요?';
+      return {
+        key: comparisonKey(unlisted),
+        question: yesNoQuestion(
+          'item-of-' + original.id,
+          prompt.length <= 160 ? prompt : '적어 주신 상품이 모두 ‘' + original.name + '’에 해당하나요?',
+          [],
+        ),
+      };
+    }
   };
-  registerSegments(input.mainProducts);
+  const itemCheck = registerSegments(input.mainProducts);
   if (original && !askFirst) trackProduct(original);
   if (input.industryGroupId && !askFirst) trackGroup(input.industryGroupId);
   if (out.black) {
@@ -671,6 +762,7 @@ export function assessProducts(
     }
     questions.set(id, item);
   };
+  if (itemCheck) attach(itemCheck.question, true);
   const applies = (rule: EligibilityRule) =>
     rule.target === 'question' ||
     (rule.target === 'industry' ? explicitGroups.has(rule.targetId!) : explicitProducts.has(rule.targetId!));
@@ -679,19 +771,41 @@ export function assessProducts(
     const q = rule.question;
     if (!q) return true;
     if (raw.some((t) => hits(q, t).matched)) return true;
-    if (rule.target === 'question') return false;
+    if (rule.target === 'question') {
+      // The built-in chat question is asked even without a PG trigger. An
+      // explicit answer also applies to the identical rule unless the PG has
+      // exempted that phrase. Never carry a choice across different meanings.
+      return (
+        q.key === 'chat' &&
+        sameQuestion(q, templates.chat) &&
+        raw.some(
+          (text) =>
+            hits({ ...templates.chat, exceptions: [...templates.chat.exceptions, ...q.exceptions] }, text)
+              .matched,
+        )
+      );
+    }
     return !raw.some((t) => q.exceptions.some((w) => includesWord(t, comparisonKey(t), w)));
   };
   const addChat = () => {
-    if (!active.some(({ rule }) => rule.question?.key === 'chat' && matchesRule(rule)))
+    if (
+      !active.some(
+        ({ rule }) =>
+          rule.question?.key === 'chat' && !sameQuestion(rule.question, templates.chat) && matchesRule(rule),
+      )
+    )
       attach(templates.chat);
   };
   addChat();
   const confirmSelection =
     guardedSelection &&
     !rawHits.matched &&
-    !(original && explicitProducts.has(original.id)) &&
-    !(inferredGroup && !original && explicitGroups.has(inferredGroup));
+    !(original && (explicitProducts.has(original.id) || listedBlackProducts.has(original.id))) &&
+    !(
+      inferredGroup &&
+      !original &&
+      (explicitGroups.has(inferredGroup) || listedBlackGroups.has(inferredGroup))
+    );
   if (confirmSelection) {
     const id = input.industryGroupId ?? original?.groupId;
     const name = original?.name ?? groups.get(id ?? '')?.name;
@@ -706,14 +820,14 @@ export function assessProducts(
     }
   }
   const discover = () => {
-    for (const { rule } of active)
-      if (rule.question && matchesRule(rule)) attach(rule.question, rule.target !== 'question');
+    for (const { rule } of active) if (rule.question && matchesRule(rule)) attach(rule.question, true);
+    for (const question of listedBlackGroups.values()) attach(question, true);
     // Only exact registered names or explicit answers can block. A name inside a
     // sentence asks for confirmation instead, even if another industry was selected.
     for (const p of catalog.products) {
       if (
         explicitProducts.has(p.id) ||
-        comparisonKey(p.name).length < 2 ||
+        (comparisonKey(p.name).length < 2 && !listedBlackProducts.has(p.id)) ||
         genericChat(p.name) ||
         (confirmSelection && original?.id === p.id)
       )
@@ -730,7 +844,7 @@ export function assessProducts(
       if (hits(templates.chat, p.name).matched && rawHits.matched) continue;
       const q = yesNoQuestion(
         'product-' + p.id,
-        p.name + ' 상품도 함께 판매하나요?',
+        '‘' + p.name + '’도 함께 판매하나요?',
         [p.name],
         [p.name + '은 판매하지 않', p.name + '는 판매하지 않', p.name + ' 판매 안 함'],
       );
@@ -777,6 +891,12 @@ export function assessProducts(
     for (const picked of answer.choices) {
       const option = q.choices.find((c) => c.id === picked.id)!;
       const detail = picked.detail?.trim();
+      if (picked.id === 'yes') {
+        if (itemCheck?.question === q) unresolved.delete(itemCheck.key);
+        for (const [groupId, question] of listedBlackGroups) {
+          if (q === question) trackGroup(groupId);
+        }
+      }
       if (confirmSelection && q.key === 'group-' + (inferredGroup ?? original?.id)) {
         if (picked.id === 'yes' && inferredGroup) trackGroup(inferredGroup);
         if (picked.id === 'no') titles.add(input.mainProducts);

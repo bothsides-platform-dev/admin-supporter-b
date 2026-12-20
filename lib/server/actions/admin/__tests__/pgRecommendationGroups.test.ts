@@ -113,6 +113,14 @@ describe('PG 추천 업종 관리', () => {
       INSERT INTO pg_recommendation_members (pg_ws_id, group_id) VALUES ('${PG_A}', '${GROUP_A}');
       INSERT INTO pg_recommendation_products (id, name, category, group_id) VALUES ('${PRODUCT}', '항공권', '여행', '${GROUP_A}');
     `);
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [
+      JSON.stringify([{ target: 'question', question: { choices: [{ productId: PRODUCT }] } }]),
+    ]);
+    expect(await deletePgRecommendationGroupAction(db, GROUP_A)).toEqual({
+      ok: false,
+      error: 'ELIGIBILITY_IN_USE',
+    });
+    await client.exec('TRUNCATE pg_eligibility_policies');
     expect(await deletePgRecommendationGroupAction(db, GROUP_A)).toEqual({ ok: true });
     expect((await client.query('SELECT * FROM pg_recommendation_groups')).rows).toEqual([]);
     expect((await client.query('SELECT * FROM pg_recommendation_members')).rows).toEqual([]);

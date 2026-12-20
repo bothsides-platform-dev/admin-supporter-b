@@ -19,7 +19,7 @@ import {
   stateSchema,
   type State,
 } from '@/lib/eligibility-editor';
-import { eligibilityCatalog, pausedDrafts } from '@/lib/server/queries/admin/pgEligibility';
+import { eligibilityCatalog } from '@/lib/server/queries/admin/pgEligibility';
 import { actionDb } from '../auth/_shared';
 
 const changeSchema = z
@@ -77,8 +77,6 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
       .where(eq(pgEligibilityPolicies.pgId, pgId))
       .for('update');
     const before: State = row ? stateSchema.parse(row) : emptyState();
-    const paused = row ? (await pausedDrafts(tx, pgId)).get(pgId) : undefined;
-    before.pausedIds = [...(paused ?? [])].filter((id) => !before.published.some((r) => r.id === id));
     if (before.revision !== revision)
       return {
         ok: false,
@@ -197,7 +195,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
           return [{ ...r, ends: r.ends && r.ends < last ? r.ends : last }];
         });
         state.published.push(draft.rule);
-        state.pausedIds = state.pausedIds?.filter((id) => id !== itemId);
+        state.pausedIds = state.pausedIds.filter((id) => id !== itemId);
         break;
       }
       case 'discard': {
@@ -207,7 +205,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
           state.drafts.filter((d) => ids.has(d.rule.id)).length !== ids.size
         )
           return { ok: false, error: '삭제할 초안이 바뀌었어요. 목록을 다시 확인해 주세요.' };
-        if (state.published.some((r) => ids.has(r.id)) || state.pausedIds?.some((id) => ids.has(id)))
+        if (state.published.some((r) => ids.has(r.id)) || state.pausedIds.some((id) => ids.has(id)))
           return { ok: false, error: '한 번이라도 적용하거나 예약한 항목은 삭제할 수 없어요.' };
         state.drafts = state.drafts.filter((d) => !ids.has(d.rule.id));
         break;
@@ -217,7 +215,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
         if (!state.published.some((r) => r.id === itemId))
           return { ok: false, error: '이미 중지한 항목이에요.' };
         state.published = state.published.filter((r) => r.id !== itemId);
-        state.pausedIds = [...(state.pausedIds ?? []), change.id];
+        state.pausedIds.push(change.id);
         break;
       }
     }
@@ -231,6 +229,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
       profile: state.profile,
       drafts: state.drafts,
       published: state.published,
+      pausedIds: state.pausedIds,
       updatedAt: new Date(),
     };
     if (row) await tx.update(pgEligibilityPolicies).set(saved).where(eq(pgEligibilityPolicies.pgId, pgId));

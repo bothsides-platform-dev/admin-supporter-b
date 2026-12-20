@@ -10,6 +10,7 @@ export const pgEligibilityPolicies = pgTable('pg_eligibility_policies', {
   revision: integer('revision').notNull().default(0),
   profile: jsonb('profile').notNull().default({}),
   drafts: jsonb('drafts').notNull().default([]),
+  pausedIds: uuid('paused_ids').array().notNull().default([]),
   published: jsonb('published').$type<EligibilityRule[]>().notNull().default([]),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

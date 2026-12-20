@@ -74,7 +74,7 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
           maxLength={200}
           className={box}
           value={facts.mainProducts}
-          onChange={(e) => onChange({ mainProducts: e.target.value })}
+          onChange={(e) => onChange({ ...facts, mainProducts: e.target.value, productAnswers: undefined })}
         />
       </label>
       <label className="block">
@@ -82,13 +82,16 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
         <select
           className={box}
           value={facts.productId ?? ''}
-          onChange={(e) =>
+          onChange={(e) => {
+            const product = catalog.products.find((p) => p.id === e.target.value);
             onChange({
-              mainProducts: facts.mainProducts,
-              productId: e.target.value || undefined,
-              productOrigin: 'manual',
-            })
-          }
+              mainProducts: facts.mainProducts || product?.name || '',
+              conditions: facts.conditions,
+              productId: product?.id,
+              productOrigin: product ? 'manual' : undefined,
+              industryGroupId: product?.groupId ?? undefined,
+            });
+          }}
         >
           <option value="">문장으로만 확인</option>
           {catalog.products.map((p) => (
@@ -98,6 +101,25 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
           ))}
         </select>
       </label>
+      {!facts.productId && (
+        <label className="block">
+          {sample === 'restricted' ? '제외 예문의 직접 입력 업종' : '정상 예문의 직접 입력 업종'} (선택)
+          <input
+            maxLength={100}
+            className={box}
+            placeholder="비워 두면 판매 상품명으로 확인해요"
+            value={facts.customIndustryName ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...facts,
+                industryGroupId: undefined,
+                customIndustryName: e.target.value || undefined,
+                productAnswers: undefined,
+              })
+            }
+          />
+        </label>
+      )}
       {draft.rule.question?.period && (
         <label className="block">
           이미 확인한 기간 (선택)
