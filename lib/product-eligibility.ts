@@ -467,6 +467,8 @@ function contactNote(name: string) {
   const label = text.replace(contactAddress, '');
   const key = comparisonKey(label);
   if (label !== text && (!key || key === '상담센터' || !key.replace(contactChannel, ''))) return true;
+  if (contactChannel.test(key) && /^가능(?:합니다|해요)?$/u.test(key.replace(contactChannel, '')))
+    return true;
   const head = key
     .replace(/^(?:가격|별도|도매|대량(?:구매|주문|(?=문의|상담))|무료|24시간)/u, '')
     .replace(contactChannel, '');
@@ -770,7 +772,8 @@ function industryQuestion(group: Catalog['groups'][number], solo: boolean) {
   return q;
 }
 
-const repeat = '고객이 결제하면 무엇을 받는지 적어 주세요.';
+const repeat =
+  '고객이 결제하면 무엇을 받는지 적어 주세요. 상담을 판매한다면 ‘전화 상담 1회’처럼 적어 주세요.';
 export function assessProducts(
   input: ProductFacts,
   catalog: Catalog,
@@ -973,15 +976,18 @@ export function assessProducts(
     }
   }
   const contactOnly = new Map<string, string>();
-  const parsedDetails = new Set<string>();
   const productsToConfirm = new Set<string>();
   const groupsToConfirm = new Map<string, QuestionDefinition>();
-  const registerSegments = (source: string) => {
-    const text = listPunctuation(source);
+  const registerSegments = (source: string, origin: 'main' | 'detail') => {
+    let text = listPunctuation(source);
     if (knownNames.has(comparisonKey(text))) return;
+    // A single item with placeholders such as '전화 상담 | 미정' still
+    // identifies that item. Leave ordinary descriptions with bars intact.
+    if (/[|｜;；]/u.test(text) && text.split(/[|｜;；]/u).filter(meaningful).length === 1)
+      text = text.replace(/[|｜;；]/gu, ',');
     const list = /[,·+&/\n]|[와과및]\s/u.test(text);
     if (!list && !contactSubject(text, restrictedNames, knownNames)) return;
-    const examples = original?.groupId && source === input.mainProducts ? manualExamples : undefined;
+    const examples = original?.groupId && origin === 'main' ? manualExamples : undefined;
     const segments = splitProductList(source, text, {
       names: catalogNames,
       knownNames,
@@ -1013,14 +1019,15 @@ export function assessProducts(
         continue;
       if (!items.has(key) || items.get(key)?.fromContact) items.set(key, { name, fromContact: false });
     }
-    if (items.size && source !== input.mainProducts) parsedDetails.add(source);
+    if (!items.size) return;
     let explained = 0;
     let unlisted = '';
     for (const [key, { name, fromContact }] of items) {
       const product = catalog.products.find((p) => comparisonKey(p.name) === key);
       const group = catalog.groups.find((g) => comparisonKey(g.name) === key);
-      // Duplicates and notes alone cannot turn a single item into a mixed sale.
-      if (items.size === 1 && !product && !group && !rawHits.matched) continue;
+      // A note or a duplicate does not add another sale to the main input.
+      // In an answer, the remaining item is itself the additional sale.
+      if (origin === 'main' && items.size === 1 && !product && !group && !rawHits.matched) continue;
       if (fromContact) {
         if (items.size === 1) contactOnly.set(source, key);
         // Let the existing selection question handle a guessed product. Its
@@ -1063,16 +1070,19 @@ export function assessProducts(
     if (original && unlisted && explained > 0 && explained === items.size - 1 && !rawHits.matched) {
       const prompt = '‘' + unlisted + '’도 ‘' + original.name + '’에 해당하나요?';
       return {
-        key: comparisonKey(unlisted),
-        question: yesNoQuestion(
-          'item-of-' + original.id,
-          prompt.length <= 160 ? prompt : '적어 주신 상품이 모두 ‘' + original.name + '’에 해당하나요?',
-          [],
-        ),
+        itemCheck: {
+          key: comparisonKey(unlisted),
+          question: yesNoQuestion(
+            'item-of-' + original.id,
+            prompt.length <= 160 ? prompt : '적어 주신 상품이 모두 ‘' + original.name + '’에 해당하나요?',
+            [],
+          ),
+        },
       };
     }
+    return { itemCheck: undefined };
   };
-  const itemCheck = registerSegments(input.mainProducts);
+  const itemCheck = registerSegments(input.mainProducts, 'main')?.itemCheck;
   if (original && !askFirst) trackProduct(original);
   if (input.industryGroupId && !askFirst) trackGroup(input.industryGroupId);
   if (out.black) {
@@ -1232,14 +1242,11 @@ export function assessProducts(
         }
         raw.push(detail);
         if (registerName(detail, key)) titles.add(detail);
-        else {
-          registerSegments(detail);
-          // Preserve the original detail in the answer. Show only the items
-          // still present after a buyer confirms or rejects individual sales.
-          if (!parsedDetails.has(detail)) {
-            titles.add(detail);
-            unresolved.add(comparisonKey(detail));
-          }
+        else if (!registerSegments(detail, 'detail')) {
+          // Unsplit free text is one unclassified sale. A parsed list already
+          // recorded each item, including any awaiting confirmation.
+          titles.add(detail);
+          unresolved.add(comparisonKey(detail));
         }
       } else if (detail) {
         invalid.set(key, '선택한 상품을 다시 확인해 주세요.');

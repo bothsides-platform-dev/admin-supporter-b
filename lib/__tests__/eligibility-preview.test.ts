@@ -46,6 +46,48 @@ const preview = (rules: EligibilityRule[], facts: ProductFacts = { mainProducts:
   previewRoutes({ rows, catalog, pgId, day: '2026-12-20', facts, policies: [{ pgId, rules }] });
 
 describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () => {
+  it.each(['수제 비누', '수제 비누, 카톡 문의', '수제 비누, 수제 비누', '수제 비누, 전화 010-1234-5678'])(
+    'PG 추가 질문에 미등록 상품 하나와 문의를 적으면 상담만 열어 둔다 · %s',
+    (detail) => {
+      const rules: EligibilityRule[] = [
+        {
+          ...rule,
+          kind: 'conditional',
+          target: 'question',
+          targetId: undefined,
+          disallow: ['excluded'],
+          question: {
+            key: 'more-products',
+            prompt: '의류 외에 어떤 상품을 판매하나요?',
+            multi: false,
+            triggers: ['의류'],
+            exceptions: [],
+            choices: [
+              { id: 'excluded', label: '제한 품목' },
+              { id: 'other', label: '그 밖의 상품', detail: true },
+            ],
+          },
+        },
+      ];
+      const facts: ProductFacts = {
+        mainProducts: '의류',
+        productOrigin: 'manual',
+        productId,
+        industryGroupId: groupId,
+      };
+      const [q] = preview(rules, facts).questions;
+      const answer = { questionId: q.id, choices: [{ id: 'other', detail }] };
+      const result = preview(rules, { ...facts, productAnswers: [answer] });
+      expect(result.questions).toEqual([]);
+      expect(result.channels).toEqual({
+        consult: '후보 유지',
+        instant: '상담만 가능',
+        signup: '상담만 가능',
+        billing: '상담만 가능',
+      });
+    },
+  );
+
   it('경위가 기록되지 않은 예문은 직접 선택으로 간주하지 않고 상품 없는 분석 업종을 그대로 판정한다', () => {
     const legacy = { mainProducts: '맞춤 서비스', productId };
     expect(sampleFacts(catalog, legacy).productOrigin).toBeUndefined();
