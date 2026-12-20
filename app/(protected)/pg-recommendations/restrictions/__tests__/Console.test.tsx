@@ -477,6 +477,15 @@ it('상품별 비교에서 검색한 제외 보기와 일반 보기, 예외를 �
     '정기결제',
   );
   const query = screen.getByRole('searchbox');
+  for (const name of ['AI 채팅', '채팅', 'AI채팅', 'ＡＩ-채팅', '채팅 AI']) {
+    fireEvent.change(query, { target: { value: name } });
+    expect(table.textContent).toContain('이 답만으로는 제외하지 않음 · AI와 대화하는 서비스');
+    expect(table.textContent).toContain('제외할 답 · AI와 대화하는 서비스');
+    if (name !== '채팅') expect(table.textContent).not.toContain('다른 사람과 대화할 때 쓰는 이용권');
+  }
+  fireEvent.change(query, { target: { value: '유료 대화 이용권' } });
+  expect(table.textContent).toContain('제외할 답 · 다른 사람과 대화할 때 쓰는 이용권이나 포인트');
+  expect(table.textContent).not.toContain('AI와 대화하는 서비스');
   fireEvent.change(query, { target: { value: '유료 채팅 이용권' } });
   expect(table.textContent).toContain('제외할 답 · 다른 사람과 대화할 때 쓰는 이용권이나 포인트');
   fireEvent.change(query, { target: { value: '문의는 채팅으로' } });
@@ -538,7 +547,7 @@ it('미리 보기에서 상품 선택 경위를 바꾸면 이전 답을 비우�
   render(<Sample />);
   const origin = screen.getByRole('combobox', { name: '정상 예문의 상품 선택 경위' });
   expect((origin as HTMLSelectElement).value).toBe('manual');
-  for (const choice of ['auto', 'analysis', 'unknown']) {
+  for (const choice of ['auto', 'analysis', 'unknown', '']) {
     fireEvent.change(origin, { target: { value: choice } });
     expect(screen.getByText('실제로 판매하는 상품이 ‘떡’에 해당하나요?')).toBeTruthy();
     const no = screen.getByRole('radio', { name: '아니요' });
@@ -548,6 +557,16 @@ it('미리 보기에서 상품 선택 경위를 바꾸면 이전 답을 비우�
   }
   fireEvent.change(origin, { target: { value: 'manual' } });
   expect(screen.queryByRole('radio', { name: '아니요' })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: '판정할 상품' }), { target: { value: '' } });
+  const industry = screen.getByRole('combobox', { name: '정상 예문의 등록 업종' });
+  fireEvent.change(industry, { target: { value: product.groupId } });
+  const groupOrigin = screen.getByRole('combobox', { name: '정상 예문의 업종 선택 경위' });
+  expect((groupOrigin as HTMLSelectElement).value).toBe('analysis');
+  expect(screen.queryByLabelText(/정상 예문의 직접 입력 업종/)).toBeNull();
+  expect(screen.queryByText('실제로 판매하는 상품이 ‘떡’에 해당하나요?')).toBeNull();
+  fireEvent.change(industry, { target: { value: '' } });
+  expect(screen.queryByLabelText(/업종 선택 경위/)).toBeNull();
+  expect(screen.getByLabelText(/정상 예문의 직접 입력 업종/)).toBeTruthy();
 });
 
 it('보기에서 연결한 상품의 이름으로도 해당 PG의 제한을 찾는다', () => {
@@ -564,4 +583,5 @@ it('보기에서 연결한 상품의 이름으로도 해당 PG의 제한을 찾�
     />,
   );
   expect(screen.getByRole('link', { name: rule.title })).toBeTruthy();
+  expect(screen.getByRole('table').textContent).toContain('연결 상품 · 회화 수강권');
 });

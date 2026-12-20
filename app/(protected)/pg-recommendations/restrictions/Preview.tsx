@@ -94,7 +94,7 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
             });
           }}
         >
-          <option value="">문장으로만 확인</option>
+          <option value="">상품을 지정하지 않음</option>
           {catalog.products.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -102,16 +102,41 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
           ))}
         </select>
       </label>
-      {facts.productId && (
+      {!facts.productId && (
         <label className="block">
-          {sample === 'restricted' ? '제외 예문의 상품 선택 경위' : '정상 예문의 상품 선택 경위'}
+          {sample === 'restricted' ? '제외 예문의 등록 업종' : '정상 예문의 등록 업종'}
           <select
             className={box}
-            value={facts.productOrigin ?? 'manual'}
+            value={facts.industryGroupId ?? ''}
+            onChange={(e) =>
+              onChange({
+                mainProducts: facts.mainProducts,
+                conditions: facts.conditions,
+                industryGroupId: e.target.value || undefined,
+                productOrigin: e.target.value ? 'analysis' : undefined,
+              })
+            }
+          >
+            <option value="">문장이나 직접 입력한 업종으로 확인</option>
+            {catalog.groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(facts.productId || facts.industryGroupId) && (
+        <label className="block">
+          {sample === 'restricted' ? '제외 예문의' : '정상 예문의'} {facts.productId ? '상품' : '업종'} 선택
+          경위
+          <select
+            className={box}
+            value={facts.productOrigin ?? ''}
             onChange={(e) =>
               onChange({
                 ...facts,
-                productOrigin: productOriginSchema.parse(e.target.value),
+                productOrigin: e.target.value ? productOriginSchema.parse(e.target.value) : undefined,
                 productAnswers: undefined,
               })
             }
@@ -119,11 +144,12 @@ export function Preview({ draft, pgId, rows, catalog, sample, onChange }: Props)
             <option value="manual">직접 선택</option>
             <option value="auto">자동 선택</option>
             <option value="analysis">홈페이지 분석</option>
-            <option value="unknown">이전 초안 · 선택 경위 모름</option>
+            <option value="unknown">선택 경위 모름</option>
+            <option value="">이전 초안 · 기록 없음</option>
           </select>
         </label>
       )}
-      {!facts.productId && (
+      {!facts.productId && !facts.industryGroupId && (
         <label className="block">
           {sample === 'restricted' ? '제외 예문의 직접 입력 업종' : '정상 예문의 직접 입력 업종'} (선택)
           <input

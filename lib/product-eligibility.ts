@@ -194,6 +194,7 @@ export const templates = {
       '폰팅',
       '060전화',
       '유료 대화권',
+      '유료 대화 이용권',
       '익명 대화방 입장권',
     ],
     exceptions: [
@@ -206,6 +207,8 @@ export const templates = {
       '채팅으로 주문을 받',
       '유료 대화권은 판매하지 않',
       '유료 대화권을 판매하지 않',
+      '유료 대화 이용권은 판매하지 않',
+      '유료 대화 이용권을 판매하지 않',
       '유료 채팅 이용권은 판매하지 않',
       '유료 채팅 이용권을 판매하지 않',
       '익명 대화방 입장권은 판매하지 않',
@@ -216,7 +219,7 @@ export const templates = {
       {
         id: 'paid',
         label: '다른 사람과 대화할 때 쓰는 이용권이나 포인트',
-        requiredBy: ['유료 채팅 이용권', '유료 대화권', '익명 대화방 입장권'],
+        requiredBy: ['유료 채팅 이용권', '유료 대화권', '유료 대화 이용권', '익명 대화방 입장권'],
       },
       { id: 'ai', label: 'AI와 대화하는 서비스' },
       { id: 'business', label: '기업이 고객 상담에 쓰는 채팅 프로그램' },
@@ -535,12 +538,14 @@ function splitProductList(
     restricted,
     restrictedIndustries,
     selected,
+    contactCheck = false,
   }: {
     names: string[];
     knownNames: Set<string>;
     restricted: Set<string>;
     restrictedIndustries: Set<string>;
     selected?: Set<string>;
+    contactCheck?: boolean;
   },
 ) {
   const insideName = catalogInterior(text, names);
@@ -624,7 +629,9 @@ function splitProductList(
     const right = source.slice(index + 1, cuts[pos + 1]?.index).trim();
     const a = comparisonKey(listItemName(left, knownNames));
     const b = comparisonKey(listItemName(right, knownNames));
-    if (token === '와' || token === '과' || token === '·' || token === '+') {
+    // For an all-contact check, even a weak separator may separate two
+    // instructions. It must not turn an unknown compound into two sales.
+    if (!contactCheck && (token === '와' || token === '과' || token === '·' || token === '+')) {
       const bothKnown = named(a) && named(b);
       const needsCheck = restricted.has(a) || restricted.has(b);
       const hasSelected = selected?.has(a) || (token !== '과' && selected?.has(b));
@@ -637,6 +644,7 @@ function splitProductList(
       if (!bothKnown && !needsCheck && !hasSelected && !paid && !listed) continue;
     }
     if (
+      !contactCheck &&
       '/&'.includes(token) &&
       !/\s/.test(text[index - 1] ?? '') &&
       !/\s/.test(text[index + 1] ?? '') &&
@@ -737,13 +745,22 @@ export function assessProducts(
     if (!meaningful(text)) return false;
     const registered = (key: string) => knownNames.has(key) || manualExamples?.unique.has(key);
     if (registered(comparisonKey(text))) return true;
-    return listPunctuation(text)
-      .split(/[,·+&\n]/u)
-      .some(
-        (part) =>
-          meaningful(part) &&
-          (registered(comparisonKey(part)) || !contactNote(part) || hits(templates.chat, part).matched),
-      );
+    const normalized = listPunctuation(text);
+    const parts = /[,·+&/\n]|[와과및]\s/u.test(normalized)
+      ? splitProductList(text, normalized, {
+          names: catalogNames,
+          knownNames,
+          selected: manualExamples?.unique,
+          restricted: new Set(),
+          restrictedIndustries: new Set(),
+          contactCheck: true,
+        })
+      : [text];
+    return parts.some(
+      (part) =>
+        meaningful(part) &&
+        (registered(comparisonKey(part)) || !contactNote(part) || hits(templates.chat, part).matched),
+    );
   };
   const manualSale = manual && meaningful(manual.name) && !genericChat(manual.name);
   const needsName = !meaningful(input.mainProducts) || (!manualSale && !describesSale(input.mainProducts));
@@ -886,7 +903,10 @@ export function assessProducts(
   // across routes. Reconstruct its identity from this catalog and input,
   // without importing another PG's rules or asking unrelated questions.
   if (correctedSelection && inferredName) restrictedNames.add(comparisonKey(inferredName));
-  const recalledProducts = new Set<string>();
+  // The prompt only changes from “sell X?” to “also sell X?” as the
+  // number of candidates changes. Reuse the exact variant the buyer saw.
+  const recalledProducts = new Map<string, QuestionDefinition>();
+  const recalledGroups = new Map<string, QuestionDefinition>();
   if (savedIds.size) {
     const descriptions = [...raw, ...answers.flatMap((a) => a.choices.map((c) => c.detail ?? ''))].map(
       comparisonKey,
@@ -895,15 +915,18 @@ export function assessProducts(
     for (const product of catalog.products) {
       const key = comparisonKey(product.name);
       if (!mentioned(key)) continue;
-      if (answered(productQuestion(product, true)) || answered(productQuestion(product, false))) {
+      const saved = [productQuestion(product, true), productQuestion(product, false)].find(answered);
+      if (saved) {
         restrictedNames.add(key);
-        recalledProducts.add(product.id);
+        recalledProducts.set(product.id, saved);
       }
     }
     for (const group of catalog.groups) {
       const key = comparisonKey(group.name);
       if (!mentioned(key)) continue;
-      if (answered(industryQuestion(group, true)) || answered(industryQuestion(group, false))) {
+      const saved = [industryQuestion(group, true), industryQuestion(group, false)].find(answered);
+      if (saved) {
+        recalledGroups.set(group.id, saved);
         restrictedIndustries.add(key);
         restrictedNames.add(key);
       }
@@ -976,10 +999,9 @@ export function assessProducts(
         continue;
       }
       if (group && (group.black || fromContact)) {
-        const q = industryQuestion(
-          group,
-          fromContact && items.size === 1 && !original && !input.industryGroupId,
-        );
+        const q =
+          recalledGroups.get(group.id) ??
+          industryQuestion(group, fromContact && items.size === 1 && !original && !input.industryGroupId);
         if (!groupsToConfirm.has(group.id)) groupsToConfirm.set(group.id, q);
         continue;
       }
@@ -1112,9 +1134,7 @@ export function assessProducts(
       if (hits(templates.chat, p.name).matched && rawHits.matched) continue;
       const solo =
         !original && !input.industryGroupId && [...contactOnly.values()].includes(comparisonKey(p.name));
-      const q = productQuestion(p, solo);
-      if (!restricted && !answered(q)) continue;
-      attach(q);
+      attach(recalledProducts.get(p.id) ?? productQuestion(p, solo));
     }
   };
   discover();

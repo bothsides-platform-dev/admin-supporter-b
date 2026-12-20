@@ -161,7 +161,6 @@ export function sampleFacts(catalog: Catalog, facts: ProductFacts): ProductFacts
   return {
     ...facts,
     mainProducts,
-    productOrigin: facts.productOrigin ?? (product ? 'manual' : undefined),
     industryGroupId,
     customIndustryName: industryGroupId ? undefined : custom || (product?.name ?? mainProducts).slice(0, 100),
   };

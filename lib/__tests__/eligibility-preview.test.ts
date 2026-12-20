@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { checkSample, emptyState, newDraft, type PgRow, type PreviewCatalog } from '../eligibility-editor';
+import {
+  sampleFacts,
+  checkSample,
+  emptyState,
+  newDraft,
+  type PgRow,
+  type PreviewCatalog,
+} from '../eligibility-editor';
 import { kstDay, templates, type EligibilityRule, type ProductFacts } from '../product-eligibility';
 import { previewRoutes } from '../eligibility-preview';
 import { tossReference } from '../toss-eligibility-reference';
@@ -39,6 +46,24 @@ const preview = (rules: EligibilityRule[], facts: ProductFacts = { mainProducts:
   previewRoutes({ rows, catalog, pgId, day: '2026-12-20', facts, policies: [{ pgId, rules }] });
 
 describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () => {
+  it('경위가 기록되지 않은 예문은 직접 선택으로 간주하지 않고 상품 없는 분석 업종을 그대로 판정한다', () => {
+    const legacy = { mainProducts: '맞춤 서비스', productId };
+    expect(sampleFacts(catalog, legacy).productOrigin).toBeUndefined();
+    expect(preview([rule], legacy).questions.map((q) => q.prompt)).toEqual([
+      '실제로 판매하는 상품이 ‘의류’에 해당하나요?',
+    ]);
+    const groupSample = {
+      mainProducts: '맞춤 서비스',
+      industryGroupId: groupId,
+      productOrigin: 'analysis' as const,
+    };
+    expect(sampleFacts(catalog, groupSample).productId).toBeUndefined();
+    expect(
+      preview([{ ...rule, target: 'industry', targetId: groupId }], groupSample).questions.map(
+        (q) => q.prompt,
+      ),
+    ).toEqual(['실제로 판매하는 상품이 ‘쇼핑몰’에 해당하나요?']);
+  });
   it('자동 선택한 제한 상품을 부정하고 확인된 다른 상품이 없으면 기본 상담만 남긴다', () => {
     const sample = (productAnswers?: ProductFacts['productAnswers']) =>
       previewRoutes({
@@ -86,7 +111,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
         pgId,
         day: '2026-12-20',
         policies: [],
-        facts: { mainProducts, productId },
+        facts: { mainProducts, productId, productOrigin: 'manual' },
         catalog: {
           ...catalog,
           groups: [...catalog.groups, { id: blocked, name: '제한 업종', black: true }],
@@ -112,7 +137,8 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     }
   });
   it('상담 상품을 추가 품목으로 보고 구매사가 적은 구분 기호를 질문에 그대로 표시한다', () => {
-    const sample = (mainProducts: string) => preview([], { mainProducts, productId });
+    const sample = (mainProducts: string) =>
+      preview([], { mainProducts, productId, productOrigin: 'manual' });
     expect(sample('의류, 커피ㆍ우유').questions[0].prompt).toBe('‘커피ㆍ우유’도 ‘의류’에 해당하나요?');
     expect(sample('의류, 상담 서비스').entry).toBe('답변 확인 필요');
     expect(sample('바지, 상담 서비스').channels.instant).toBe('상담만 가능');
@@ -147,7 +173,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       pgId,
       day: '2026-12-20',
       policies: [],
-      facts: { mainProducts: '전화 상담, 바지', productId },
+      facts: { mainProducts: '전화 상담, 바지', productId, productOrigin: 'manual' },
       catalog: {
         ...catalog,
         products: [{ ...catalog.products[0], name: '심리 서비스', keywords: ['전화 상담'] }],
@@ -168,6 +194,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
         facts: {
           mainProducts: '티셔츠, 바지, 원피스',
           productId,
+          productOrigin: 'manual',
           productAnswers,
         },
         policies: [{ pgId, rules }],
