@@ -533,7 +533,9 @@ function catalogInterior(text: string, names: string[]) {
 // we only need to know whether *all* the text consists of contact instructions.
 // A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
 function onlyContactInstructions(source: string, names: string[], registered: (value: string) => boolean) {
-  const text = listPunctuation(source).replace(/[（(［\[【）)］\]】;；|｜]/gu, '\n');
+  // A bracket can separate two instructions but cannot turn '서비스'
+  // into an independent placeholder in a name such as '전화 상담(서비스)'.
+  const text = listPunctuation(source).replace(/[（(［\[【）)］\]】<>〈〉《》;；|｜]/gu, ' ');
   const insideName = catalogInterior(text, names);
   const starts = [0];
   let itemStart = 0;
