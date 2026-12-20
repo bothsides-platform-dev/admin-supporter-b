@@ -7,7 +7,7 @@ import {
   type EligibilityRule,
   type QuestionDefinition,
 } from '@/lib/product-eligibility';
-import { additions, detect, limit, lists, names, type List } from './expressionList';
+import { additions, detect, lists, names, type List } from './expressionList';
 import { box, primary } from './styles';
 
 type Expressions = Pick<QuestionDefinition, List>;
@@ -197,9 +197,7 @@ export function ExpressionTags({
       <div id={hintId} className="space-y-1 text-label-small text-on-surface-variant">
         <div className="flex flex-wrap justify-between gap-x-2">
           <span>쉼표나 줄바꿈으로 여러 개를 추가해요.</span>
-          <span className="tabular-nums">
-            {words.length} / {limit}개
-          </span>
+          <span className="tabular-nums">총 {words.length}개</span>
         </div>
         {error && (
           <p role="alert" className="text-error wrap-anywhere">

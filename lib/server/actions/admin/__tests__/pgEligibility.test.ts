@@ -57,6 +57,20 @@ function readyDraft() {
   return draft;
 }
 describe('PG사별 검수와 적용', () => {
+  it('60개를 넘는 표현과 예외를 초안에 저장하고 빠짐없이 발행한다', async () => {
+    const draft = readyDraft();
+    const question = draft.rule.question!;
+    question.triggers.push(...Array.from({ length: 80 }, (_, i) => '대화 서비스' + i));
+    question.exceptions.push(...Array.from({ length: 80 }, (_, i) => '문의 예외' + i));
+    const saved = await save(0, { op: 'draft', draft });
+    if (!saved.ok) throw Error(saved.error);
+    expect(saved.state.published).toEqual([]);
+    const applied = await save(saved.state.revision, { op: 'publish', id: draft.rule.id });
+    if (!applied.ok) throw Error(applied.error);
+    const row = (await listEligibility())?.rows.find((r) => r.id === pgId);
+    expect(row?.state.published[0].question).toEqual(question);
+  });
+
   it('권한을 서버에서 검사하고 구매사에 정책을 넣지 못한다', async () => {
     mocks.auth.mockRejectedValueOnce(new Error('denied'));
     await expect(save(0, { op: 'import', text: '채팅' })).rejects.toThrow('denied');
