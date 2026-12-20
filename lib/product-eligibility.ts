@@ -533,31 +533,39 @@ function catalogInterior(text: string, names: string[]) {
 // we only need to know whether *all* the text consists of contact instructions.
 // A separator can also be part of a contact (전화/카톡 문의, a+b@example.com).
 function onlyContactInstructions(source: string, names: string[], registered: (value: string) => boolean) {
-  // A bracket can separate two instructions but cannot turn '서비스'
-  // into an independent placeholder in a name such as '전화 상담(서비스)'.
-  const text = listPunctuation(source).replace(/[（(［\[【）)］\]】<>〈〉《》;；|｜]/gu, ' ');
+  const text = listPunctuation(source);
   const insideName = catalogInterior(text, names);
   const starts = [0];
   let itemStart = 0;
+  let phraseStart = 0;
   // Retain every possible end of a complete instruction. A greedy split
   // after '전화 상담' would leave '환영' in '전화 상담 환영 (문자 문의)'.
   const covered = (end: number, itemEnd: boolean) =>
     starts.some((start) => {
       const part = text.slice(start, end);
-      // Ignore a standalone '기타' or '서비스', never a word in '상담 서비스'.
-      if (itemEnd && start === itemStart && !meaningful(part)) return true;
+      if (itemEnd && start === itemStart && !meaningful(part)) {
+        // '미정' is still a placeholder in parentheses. '서비스' can
+        // qualify its own phrase, as in '전화 상담(서비스)'.
+        const key = comparisonKey(part);
+        return (key !== '서비스' && key !== '상품') || !meaningful(text.slice(phraseStart, end));
+      }
       return contactNote(part) && !registered(part) && !hits(templates.chat, part).matched;
     });
-  const boundaries = /[,·+&/\n]|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
+  const boundaries =
+    /[,·+&/\n;；]|([\p{Ps}\p{Pe}\p{Pi}\p{Pf}<>|｜])|[와과](?=\s)|(?<=\s)(?:및|또는|혹은|그리고)(?=\s)|[^\S\n]+/gu;
   for (const match of text.matchAll(boundaries)) {
     const { index } = match;
     if (insideName(index)) continue;
-    const next = index + match[0].length;
-    const itemEnd = match[0] === '\n' || match[0].trim() !== '';
+    const [token, wrapper] = match;
+    const next = index + token.length;
+    const itemEnd = token === '\n' || token.trim() !== '';
     // A registered service takes precedence even in '문자/전화 상담'.
     if (itemEnd && registered(text.slice(itemStart, index))) return false;
     if (covered(index, itemEnd)) starts.unshift(next);
-    if (itemEnd) itemStart = next;
+    if (itemEnd) {
+      itemStart = next;
+      if (!wrapper) phraseStart = next;
+    }
   }
   return !registered(text.slice(itemStart)) && covered(text.length, true);
 }
