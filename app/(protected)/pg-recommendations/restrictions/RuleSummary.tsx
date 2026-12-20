@@ -22,6 +22,21 @@ export function draftStatuses(state: State, draft: Draft, today: string) {
   return state.pausedIds?.includes(draft.rule.id) ? '적용 중지' : '미적용';
 }
 
+function excludedAnswers(rule: EligibilityRule) {
+  return rule.question?.choices.filter((c) => rule.disallow.includes(c.id)).map((c) => c.label) ?? [];
+}
+
+export function ruleConfirmationDetails(rule: EligibilityRule) {
+  const paths = rule.channels.map((c) => channelNames[c]).join(', ') || '경로 미지정';
+  const excluded =
+    excludedAnswers(rule).join(', ') || (rule.question ? '미지정' : '조건 없이 해당 상품·업종 전체');
+  return [
+    rule.title + ' · 판본 ' + rule.revision + ' · ' + paths,
+    '제외할 답 · ' + excluded,
+    rule.starts + '부터 ' + (rule.ends ? rule.ends + '까지' : '별도 중지 시까지'),
+  ].join('\n');
+}
+
 export function RuleSummary({
   rule,
   catalog,
@@ -31,7 +46,7 @@ export function RuleSummary({
   catalog: PreviewCatalog;
   published?: boolean;
 }) {
-  const excluded = rule.question?.choices.filter((c) => rule.disallow.includes(c.id)).map((c) => c.label);
+  const excluded = excludedAnswers(rule);
   const issue = published ? ruleProblem(rule, catalog) : undefined;
   return (
     <div className="min-w-0 space-y-1 break-words text-body-small">

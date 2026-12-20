@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@/instrumentation-client';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyState, newDraft, type State, type Revision } from '@/lib/eligibility-editor';
@@ -172,6 +173,154 @@ describe('PG별 자료와 항목 편집', () => {
     fireEvent.click(screen.getByText('최근 변경 이력 · 1건'));
     click('이 판본을 초안으로 복구해요');
     expect(confirm).toHaveBeenCalledTimes(2);
+    for (const [message] of confirm.mock.calls) {
+      expect(message).toContain('제휴 가입');
+      expect(message).toContain('2099-01-01');
+      expect(message).toContain('제외할 답');
+    }
     expect(save).not.toHaveBeenCalled();
   });
+});
+
+function liveState() {
+  const state = initial();
+  const rule = state.drafts[0].rule;
+  rule.channels = ['consult', 'signup'];
+  state.published = [structuredClone(rule)];
+  return state;
+}
+
+it('예문을 수정하다가 게시를 중지하고 저장하지 않은 예문과 다른 사유는 보존한다', async () => {
+  const s = liveState();
+  editor(s);
+  input(/^정상 판매 상품 예문/, '피규어 진열장');
+  input(/^초안 변경 사유/, '추가 문의');
+  input(/^적용 사유/, '별도 재검수');
+  input(/^중지 사유/, '잘못된 기준');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  click('적용을 중지해요');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(save).not.toHaveBeenCalled();
+  expect(field(/^중지 사유/).value).toBe('잘못된 기준');
+  save.mockResolvedValueOnce({
+    ok: true,
+    itemId: id,
+    state: { ...s, revision: 2, published: [], pausedIds: [id] },
+  });
+  click('적용을 중지해요');
+  await screen.findByText(/이 항목의 적용을 중지했어요/);
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ reason: '잘못된 기준', change: { op: 'pause', id } }),
+  );
+  expect(field(/^정상 판매 상품 예문/).value).toBe('피규어 진열장');
+  expect(field(/^초안 변경 사유/).value).toBe('추가 문의');
+  expect(field(/^적용 사유/).value).toBe('별도 재검수');
+});
+
+it('초안을 저장해도 적용과 중지 사유를 잃지 않고 채택한 변경 사유만 비운다', async () => {
+  const s = liveState();
+  editor(s);
+  input(/^초안 변경 사유/, '표기 정정');
+  input(/^전달받은 원문/, '바꾼 원문');
+  input(/^적용 사유/, '검토 내용');
+  input(/^중지 사유/, '한시 중지');
+  const saved = structuredClone(s);
+  saved.revision = saved.drafts[0].rule.revision = 2;
+  saved.drafts[0].original = '바꾼 원문';
+  save.mockResolvedValueOnce({ ok: true, itemId: id, state: saved });
+  click('초안을 저장해요');
+  await screen.findByText(/초안을 저장했어요/);
+  expect(field(/^초안 변경 사유/).value).toBe('');
+  expect(field(/^적용 사유/).value).toBe('검토 내용');
+  expect(field(/^중지 사유/).value).toBe('한시 중지');
+  expect((screen.getByRole('button', { name: '초안을 저장해요' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('충돌에서 내 입력 유지를 취소해도 그 항목만 최신 초안으로 바꾸고 다른 영역은 보존한다', async () => {
+  const s = initial();
+  editor(s);
+  input(/^담당자$/, '수신 담당자');
+  input(/항목마다 줄/, '입력한 자료');
+  input(/^초안 변경 사유/, '저장 사유');
+  input(/^전달받은 원문/, '내 수정');
+  const latest = structuredClone(s);
+  latest.revision = latest.drafts[0].rule.revision = 2;
+  latest.drafts[0].original = '동료가 저장한 원문';
+  save.mockResolvedValueOnce({ ok: false, error: '다른 관리자가 먼저 저장했어요.', latest });
+  click('초안을 저장해요');
+  await screen.findByText(/다른 관리자가 먼저 저장/);
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  click('최신 판본에서 내 입력을 이어가요');
+  expect(field(/^전달받은 원문/).value).toBe('내 수정');
+  click('이 항목만 최신 초안으로 바꿔요');
+  expect(field(/^전달받은 원문/).value).toBe('동료가 저장한 원문');
+  expect(field(/^초안 변경 사유/).value).toBe('');
+  expect(field(/^담당자$/).value).toBe('수신 담당자');
+  expect(field(/항목마다 줄/).value).toBe('입력한 자료');
+  expect(screen.queryByRole('region', { name: '동시 저장 변경 내용' })).toBeNull();
+  input(/^수신 상태 변경 사유/, '담당자 배정');
+  save.mockResolvedValueOnce({ ok: true, state: { ...latest, revision: 3 } });
+  click('자료 상태를 저장해요');
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 2 })));
+});
+
+it('항목 차이가 없는 저장 충돌도 안내한다', async () => {
+  const state = initial();
+  editor(state);
+  input(/^수신 상태 변경 사유/, '검수');
+  save.mockResolvedValueOnce({
+    ok: false,
+    error: '다른 관리자가 먼저 저장했어요.',
+    latest: { ...state, revision: 2 },
+  });
+  click('자료 상태를 저장해요');
+  expect(await screen.findByText(/표시할 변경 내역이 없어요/)).toBeTruthy();
+});
+
+it('자료 저장과 목록 추가, 삭제에 필요한 입력을 각 버튼과 연결한다', () => {
+  editor();
+  const hint = (name: string) => {
+    const button = screen.getByRole('button', { name });
+    const ref = button.getAttribute('aria-describedby');
+    expect(ref).toBeTruthy();
+    return document.getElementById(ref!)?.textContent;
+  };
+  expect(hint('자료 상태를 저장해요')).toContain('변경 사유');
+  input(/^자료 상태$/, 'received');
+  expect(hint('자료 상태를 저장해요')).toContain('최근 수신일');
+  fireEvent.click(screen.getByText('목록을 한 번에 붙여 넣기'));
+  expect(hint('자료를 보관하고 새 항목을 추가해요')).toContain('자료명과 판본');
+  input(/항목마다 줄/, '가'.repeat(60001));
+  expect(hint('자료를 보관하고 새 항목을 추가해요')).toContain('60,000자');
+  fireEvent.click(screen.getByLabelText('피규어 삭제 선택'));
+  expect(hint('선택한 초안 1개를 삭제해요')).toContain('삭제 사유');
+});
+
+it('같은 문서에서 뒤로 이동할 때 취소하면 편집 화면을 보존하고 확인하면 이동한다', () => {
+  const initial = window.location.href;
+  window.history.replaceState({ page: 'editor' }, '', '/restrictions?pg=1');
+  const view = editor();
+  const navigated = vi.fn();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  window.addEventListener('popstate', navigated);
+  try {
+    input(/항목마다 줄/, '저장하지 않은 목록');
+    window.history.replaceState(null, '', '/restrictions');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(navigated).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?pg=1');
+    expect(window.history.state).toEqual({ page: 'editor' });
+    expect(field(/항목마다 줄/).value).toBe('저장하지 않은 목록');
+    window.history.replaceState(null, '', '/restrictions');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(navigated).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    view.unmount();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener('popstate', navigated);
+    window.history.replaceState(null, '', initial);
+  }
 });

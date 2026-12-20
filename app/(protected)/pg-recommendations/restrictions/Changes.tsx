@@ -1,6 +1,6 @@
 import { receiptLabels, reviewLabels, type Draft, type State } from '@/lib/eligibility-editor';
 import { channelNames } from '@/lib/product-eligibility';
-import { primary, section } from './styles';
+import { primary, secondary, section } from './styles';
 
 const fields = {
   status: '자료 상태',
@@ -98,25 +98,48 @@ export function describeChanges(before: State, latest: State) {
   return lines;
 }
 
-export function Changes({ before, latest, accept }: { before: State; latest: State; accept: () => void }) {
+export function Changes({
+  before,
+  latest,
+  accept,
+  replaceRule,
+  deleted,
+}: {
+  before: State;
+  latest: State;
+  accept: () => void;
+  replaceRule?: () => void;
+  deleted: boolean;
+}) {
   const differences = describeChanges(before, latest);
   return (
     <section aria-label="동시 저장 변경 내용" className={section}>
       <h2 className="font-semibold">
         다른 관리자가 변경한 내용 · 판본 {before.revision} → {latest.revision}
       </h2>
-      <ul className="max-h-64 list-disc space-y-1 overflow-auto break-words pl-5">
-        {differences.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ul>
+      {differences.length ? (
+        <ul className="max-h-64 list-disc space-y-1 overflow-auto break-words pl-5">
+          {differences.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>표시할 변경 내역이 없어요. 최신 판본을 불러온 뒤 다시 저장해 주세요.</p>
+      )}
       <p>
         작성 중인 내용을 유지하고 최신 목록을 불러와요. 같은 항목을 수정했다면 변경 내용을 대조한 뒤 다시
         저장해 주세요.
       </p>
-      <button type="button" className={primary} onClick={accept}>
-        최신 판본에서 내 입력을 이어가요
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={primary} onClick={accept}>
+          최신 판본에서 내 입력을 이어가요
+        </button>
+        {replaceRule && (
+          <button type="button" className={secondary} onClick={replaceRule}>
+            {deleted ? '삭제된 초안 편집을 그만둬요' : '이 항목만 최신 초안으로 바꿔요'}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

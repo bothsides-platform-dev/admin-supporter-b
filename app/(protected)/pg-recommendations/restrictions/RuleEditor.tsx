@@ -23,7 +23,7 @@ import {
   type PgRow,
   type PreviewCatalog,
 } from '@/lib/eligibility-editor';
-import { RuleSummary, ruleStatus } from './RuleSummary';
+import { RuleSummary, ruleConfirmationDetails, ruleStatus } from './RuleSummary';
 import { Preview } from './Preview';
 import { box, primary, secondary, section } from './styles';
 
@@ -47,7 +47,7 @@ type Props = {
   pgId: string;
   rows: PgRow[];
   catalog: PreviewCatalog;
-  save: (c: EligibilityChange, reason: string) => void;
+  save: (c: EligibilityChange, reason: string, onSaved?: () => void) => void;
 };
 function words(value: string) {
   return value
@@ -316,6 +316,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
   const rule = d.rule;
   const pg = rows.find((r) => r.id === pgId)!;
   const published = pg.state.published.filter((r) => r.id === rule.id);
+  const toPause = published.filter((r) => ruleStatus(r) !== '기간 종료');
   const dirty = JSON.stringify(draft) !== JSON.stringify(d);
   const unsaved = dirty || !!(reason.trim() || publishReason.trim() || pauseReason.trim());
   const applied = published.find((p) => p.revision === rule.revision);
@@ -696,7 +697,12 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 disabled={!!saveIssue}
                 aria-describedby="save-rule-hint"
                 className={secondary}
-                onClick={() => save({ op: 'draft', draft: d }, reason)}
+                onClick={() =>
+                  save({ op: 'draft', draft: d }, reason, () => {
+                    set(undefined);
+                    explain('');
+                  })
+                }
               >
                 초안을 저장해요
               </button>
@@ -723,22 +729,21 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
                 className={primary}
                 disabled={!!problem}
                 aria-describedby="apply-rule-hint"
-                onClick={() => save({ op: 'publish', id: rule.id }, publishReason)}
+                onClick={() =>
+                  save({ op: 'publish', id: rule.id }, publishReason, () => setPublishReason(''))
+                }
               >
                 검수를 마치고 적용해요
               </button>
             </section>
           </div>
-          {published.some((r) => ruleStatus(r) !== '기간 종료') && (
+          {toPause.length > 0 && (
             <section className={section}>
               <h3 className="font-semibold">적용 중지</h3>
               <p id="pause-rule-hint">
                 현재 적용 중인 판본과 예약을 함께 중지해요.{' '}
-                {dirty
-                  ? '수정한 초안을 먼저 저장해 주세요.'
-                  : !pauseReason.trim()
-                    ? '중지 사유를 적어 주세요.'
-                    : ''}
+                {dirty && '편집한 내용은 저장하지 않고 화면에 유지해요. '}
+                {!pauseReason.trim() && '중지 사유를 적어 주세요.'}
               </p>
               <label className="block">
                 중지 사유 (필수)
@@ -752,18 +757,17 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, 
               <button
                 type="button"
                 className={secondary + ' text-error'}
-                disabled={!pauseReason.trim() || dirty}
+                disabled={!pauseReason.trim()}
                 aria-describedby="pause-rule-hint"
                 onClick={() => {
-                  if (
-                    window.confirm(
-                      pg.name +
-                        '의 ‘' +
-                        (published[0]?.title ?? rule.title) +
-                        '’ 적용과 예약을 모두 중지할까요? 지금부터 추천과 신청 경로가 달라질 수 있어요.',
-                    )
-                  )
-                    save({ op: 'pause', id: rule.id }, pauseReason);
+                  const message = [
+                    pg.name + '의 적용과 예약을 모두 중지할까요?',
+                    ...toPause.map(ruleConfirmationDetails),
+                    '지금부터 추천과 신청 경로가 달라질 수 있어요.',
+                    ...(dirty ? ['편집한 내용은 저장하지 않고 화면에 유지해요.'] : []),
+                  ].join('\n\n');
+                  if (window.confirm(message))
+                    save({ op: 'pause', id: rule.id }, pauseReason, () => setPauseReason(''));
                 }}
               >
                 적용을 중지해요

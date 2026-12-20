@@ -27,7 +27,8 @@ import {
 } from '@/lib/eligibility-editor';
 import type { TossReference } from '@/lib/toss-eligibility-reference';
 import { Changes } from './Changes';
-import { RuleSummary, canDiscard, draftStatuses, ruleStatus } from './RuleSummary';
+import { usePendingEditWarning } from './usePendingEditWarning';
+import { RuleSummary, canDiscard, draftStatuses, ruleConfirmationDetails, ruleStatus } from './RuleSummary';
 import { RuleEditor } from './RuleEditor';
 import { box, primary, secondary, section } from './styles';
 
@@ -303,6 +304,19 @@ function Profile({
     ['scope', '확인한 상품·경로 범위'],
     ['source', '자료명과 내부 출처'],
   ] as const;
+  const needsSource = ['partial', 'received', 'none'].includes(p.status);
+  const requiredFields = fields.filter(
+    ([key]) => needsSource && ['received', 'source', 'scope'].includes(key),
+  );
+  const missing: string[] = requiredFields.filter(([key]) => !p[key].trim()).map(([, label]) => label);
+  if (!text.trim()) missing.push('수신 상태 변경 사유');
+  const issue = missing.length
+    ? '저장하려면 다음 항목을 입력해 주세요 · ' + missing.join(', ')
+    : p.received > kstDay()
+      ? '최근 수신일은 오늘까지 입력해 주세요.'
+      : p.due && p.requested && p.due < p.requested
+        ? '회신 예정일이 요청일보다 빨라요.'
+        : '';
   const pending =
     !!text.trim() || fields.some(([key]) => p[key] !== initial[key]) || p.status !== initial.status;
   return (
@@ -332,12 +346,11 @@ function Profile({
         {fields.map(([key, name]) => (
           <label key={key} className={key === 'source' ? 'sm:col-span-2' : ''}>
             {name}
-            {['partial', 'received', 'none'].includes(p.status) &&
-              ['received', 'scope', 'source'].includes(key) &&
-              ' (필수)'}
+            {requiredFields.some(([field]) => field === key) && ' (필수)'}
             <input
               className={box}
               value={p[key]}
+              maxLength={key === 'owner' ? 80 : 500}
               type={['owner', 'source', 'scope'].includes(key) ? 'text' : 'date'}
               onChange={(e) => set({ ...edits, [key]: e.target.value })}
             />
@@ -348,10 +361,14 @@ function Profile({
         수신 상태 변경 사유 (필수)
         <input className={box} value={text} maxLength={500} onChange={(e) => change(e.target.value)} />
       </label>
+      <p role="status" id="profile-hint">
+        {issue || '자료 상태를 저장할 수 있어요.'}
+      </p>
       <button
         type="button"
         className={primary}
-        disabled={!text.trim()}
+        aria-describedby="profile-hint"
+        disabled={!!issue}
         onClick={() => save({ op: 'profile', profile: { ...p, materials: [] } }, text)}
       >
         자료 상태를 저장해요
@@ -479,11 +496,28 @@ function ImportItems({
     ['owner', '자료 담당자'],
     ['scope', '적용 범위'],
   ] as const;
-  const ready = fields.every(([k]) => k === 'asOf' || material[k].trim());
+  const missing: string[] = fields
+    .filter(([k]) => k !== 'asOf' && !material[k].trim())
+    .map(([, label]) => label);
+  if (!text.trim()) missing.push('항목 목록');
   const tooLong = text.length > 60000;
   const diff = importDiff(drafts, tooLong ? '' : text);
   const tooMany = drafts.length + diff.added.length > 500;
   const tooWide = diff.added.some((line) => line.length > 1000);
+  const limit = tooLong
+    ? '자료는 한 번에 60,000자까지 추가할 수 있어요.'
+    : tooMany
+      ? '새 항목을 추가하면 500개를 넘어요. 목록을 나누거나 미적용 초안을 정리해 주세요.'
+      : tooWide
+        ? '항목 하나는 1,000자 이내로 적어 주세요.'
+        : '';
+  const issue =
+    limit ||
+    (missing.length
+      ? '자료를 보관하려면 다음 항목을 입력해 주세요 · ' + missing.join(', ')
+      : material.received > kstDay()
+        ? '수신일은 오늘까지 입력해 주세요.'
+        : '');
   return (
     <details className={section} data-pending-edit={pending ? 'import' : undefined}>
       <summary className="cursor-pointer font-semibold">목록을 한 번에 붙여 넣기</summary>
@@ -535,25 +569,14 @@ function ImportItems({
           {!!diff.missing.length && <p>기존 항목 유지 · {diff.missing.join(' / ')}</p>}
         </div>
       )}
-      {tooMany && (
-        <p role="alert" className="text-error">
-          새 항목을 추가하면 500개를 넘어요. 목록을 나누거나 미적용 초안을 정리해 주세요.
-        </p>
-      )}
-      {tooWide && (
-        <p role="alert" className="text-error">
-          항목 하나는 1,000자 이내로 적어 주세요.
-        </p>
-      )}
-      {tooLong && (
-        <p role="alert" className="text-error">
-          자료는 한 번에 60,000자까지 추가할 수 있어요.
-        </p>
-      )}
+      <p role={limit ? 'alert' : 'status'} className={limit ? 'text-error' : undefined} id="import-hint">
+        {issue || '자료를 보관할 수 있어요. 등록한 초안은 검수 후 적용해 주세요.'}
+      </p>
       <button
         type="button"
         className={primary}
-        disabled={!text.trim() || !ready || tooLong || tooMany || tooWide}
+        aria-describedby="import-hint"
+        disabled={!!issue}
         onClick={() =>
           save(
             { op: 'import', text, material },
@@ -601,52 +624,7 @@ export function PgEditor({
   const [discardReason, explainDiscard] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const dirty = () => !!root.current?.querySelector('[data-pending-edit]');
-    const warn = (e: BeforeUnloadEvent) => {
-      if (!dirty()) return;
-      e.preventDefault();
-      e.returnValue = true;
-    };
-    const navigate = (e: MouseEvent) => {
-      if (
-        e.defaultPrevented ||
-        e.button !== 0 ||
-        e.altKey ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.shiftKey ||
-        !(e.target instanceof Element)
-      )
-        return;
-      const a = e.target.closest('a[href]');
-      if (
-        !(a instanceof HTMLAnchorElement) ||
-        a.target === '_blank' ||
-        a.hasAttribute('download') ||
-        !dirty()
-      )
-        return;
-      const url = new URL(a.href, window.location.href);
-      if (
-        !['https:', 'http:'].includes(url.protocol) ||
-        (url.origin === location.origin &&
-          url.pathname === location.pathname &&
-          url.search === location.search)
-      )
-        return;
-      if (!window.confirm('저장하지 않은 내용이 사라져요. 다른 화면으로 이동할까요?')) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('beforeunload', warn);
-    document.addEventListener('click', navigate, true);
-    return () => {
-      window.removeEventListener('beforeunload', warn);
-      document.removeEventListener('click', navigate, true);
-    };
-  }, []);
+  usePendingEditWarning(root);
   useEffect(() => {
     if (latest) notice.current?.focus();
   }, [latest]);
@@ -661,35 +639,55 @@ export function PgEditor({
   const dirtyRule = () => !!root.current?.querySelector('[data-unsaved-rule]');
   const canLeave = () =>
     !dirtyRule() || window.confirm('저장하지 않은 항목 수정 내용이 사라져요. 계속할까요?');
-  const acceptLatest = () => {
+  const latestDraft = latest?.drafts.find((d) => d.rule.id === item);
+  const sameRuleChanged = !!(latest && item && draft && latestDraft?.rule.revision !== draft.rule.revision);
+  const acceptLatest = (keepRule: boolean) => {
     if (!latest) return;
-    const changed = latest.drafts.find((d) => d.rule.id === item);
-    if (item && draft && changed?.rule.revision !== draft.rule.revision && dirtyRule()) {
-      const message = changed
-        ? '같은 항목을 다른 관리자도 수정했어요. 내 초안을 유지할까요? 다시 저장하면 해당 항목의 최신 초안을 바꿔요.'
-        : '다른 관리자가 이 초안을 삭제했어요. 내 입력을 새 초안으로 유지할까요?';
-      if (!window.confirm(message)) return;
-      if (!changed) newItem(draft);
+    if (sameRuleChanged && draft) {
+      if (!keepRule) {
+        if (
+          dirtyRule() &&
+          !window.confirm('이 항목의 저장하지 않은 수정 내용과 사유를 버릴까요? 다른 입력은 유지돼요.')
+        )
+          return;
+        setReset((old) => ({ ...old, rule: latest.revision }));
+        newItem(undefined);
+      } else if (dirtyRule()) {
+        const message = latestDraft
+          ? '같은 항목을 다른 관리자도 수정했어요. 내 초안을 유지할까요? 다시 저장하면 해당 항목의 최신 초안을 바꿔요.'
+          : '다른 관리자가 이 초안을 삭제했어요. 내 입력을 새 초안으로 유지할까요?';
+        if (!window.confirm(message)) return;
+        if (!latestDraft) newItem(draft);
+      } else {
+        setReset((old) => ({ ...old, rule: latest.revision }));
+      }
     }
-    if (item && !changed) select(undefined);
+    if (item && !latestDraft) select(undefined);
     setData(latest);
     setLatest(undefined);
     setStatus({ ok: true, message: '최신 판본을 불러왔어요. 입력한 내용을 확인한 뒤 다시 저장해 주세요.' });
     router.refresh();
   };
-  const save = (change: EligibilityChange, reason: string) => {
+  const save = (change: EligibilityChange, reason: string, onSaved?: () => void) => {
     if (!canEdit || busy) return;
     if (latest) {
       notice.current?.focus();
       return;
     }
-    if (
-      change.op === 'restore' &&
-      !window.confirm(
-        '이전 판본으로 현재 초안을 바꿀까요? 편집 중인 항목은 저장되지 않고, 적용 중인 판본은 그대로 유지돼요.',
+    if (change.op === 'restore') {
+      const version = history.find((h) => h.id === change.historyId)?.draft;
+      if (
+        !version ||
+        !window.confirm(
+          [
+            pg.name + '의 현재 초안을 이 판본으로 바꿀까요?',
+            ruleConfirmationDetails(version.rule),
+            '편집 중인 항목의 저장하지 않은 내용은 사라져요. 적용 중인 판본은 그대로 유지돼요.',
+          ].join('\n\n'),
+        )
       )
-    )
-      return;
+        return;
+    }
     if (change.op === 'discard') {
       const names = data.drafts.filter((d) => change.ids.includes(d.rule.id)).map((d) => d.rule.title);
       const losesEdits = item && change.ids.includes(item) && dirtyRule();
@@ -717,6 +715,7 @@ export function PgEditor({
           return;
         }
         setData(result.state);
+        onSaved?.();
         if (change.op === 'profile' || change.op === 'import') {
           setReset((old) => ({ ...old, [change.op]: result.state.revision }));
         }
@@ -726,7 +725,8 @@ export function PgEditor({
           if (item && change.ids.includes(item)) select(undefined);
         }
         if (result.itemId) {
-          setReset((old) => ({ ...old, rule: result.state.revision }));
+          // A pause affects publication only. Keep edits and unrelated reasons in the mounted editor.
+          if (change.op === 'restore') setReset((old) => ({ ...old, rule: result.state.revision }));
           select(result.itemId);
           newItem(undefined);
         }
@@ -769,7 +769,13 @@ export function PgEditor({
       )}
       {latest && (
         <div ref={notice} tabIndex={-1}>
-          <Changes before={data} latest={latest} accept={acceptLatest} />
+          <Changes
+            before={data}
+            latest={latest}
+            accept={() => acceptLatest(true)}
+            replaceRule={sameRuleChanged ? () => acceptLatest(false) : undefined}
+            deleted={!latestDraft}
+          />
         </div>
       )}
       <fieldset className="min-w-0 space-y-3" disabled={!canEdit || busy}>
@@ -854,9 +860,15 @@ export function PgEditor({
                       onChange={(e) => explainDiscard(e.target.value)}
                     />
                   </label>
+                  <p id="discard-hint" role="status">
+                    {discardReason.trim()
+                      ? '삭제해도 수신 자료와 이력은 남아요.'
+                      : '삭제 사유를 적어 주세요.'}
+                  </p>
                   <button
                     type="button"
                     className={secondary + ' text-error'}
+                    aria-describedby="discard-hint"
                     disabled={!discardReason.trim()}
                     onClick={() => save({ op: 'discard', ids: selected }, discardReason)}
                   >
