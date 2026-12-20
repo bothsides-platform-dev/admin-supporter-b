@@ -1,0 +1,700 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { EligibilityChange } from '@/lib/server/actions/admin/pgEligibility';
+import {
+  channelNames,
+  channels,
+  effective,
+  kstDay,
+  periodPrompt,
+  templates,
+  yesNoQuestion,
+  type PeriodCondition,
+  type EligibilityRule,
+  type QuestionDefinition,
+} from '@/lib/product-eligibility';
+import {
+  newDraft,
+  releaseProblem,
+  reviewLabels,
+  type Draft,
+  type PgRow,
+  type PreviewCatalog,
+} from '@/lib/eligibility-editor';
+import { Preview } from './Preview';
+import { box, primary, secondary, section } from './styles';
+
+const presets: Record<string, { name: string; value: QuestionDefinition }> = {
+  chat: { name: '대화 서비스', value: templates.chat },
+  random: { name: '랜덤 상품', value: templates.random },
+  usedPhone: { name: '중고 휴대폰', value: templates.usedPhone },
+  figure: { name: '피규어', value: templates.figure },
+  introduction: { name: '소개팅', value: templates.introduction },
+  animal: { name: '동물 분양', value: templates.animal },
+  points: { name: '포인트 충전', value: templates.points },
+  cosmetics: { name: '화장품 방문판매', value: templates.cosmetics },
+  proxy: { name: '구매대행', value: templates.proxy },
+  delivery: { name: '배송 기간 6주 초과', value: templates.delivery },
+};
+type Props = {
+  draft: Draft;
+  saved: boolean;
+  disabled: boolean;
+  pgId: string;
+  rows: PgRow[];
+  catalog: PreviewCatalog;
+  save: (c: EligibilityChange, reason: string) => void;
+};
+function words(value: string) {
+  return value
+    .split(/[,\n]/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+function Words({
+  value,
+  title,
+  onChange,
+}: {
+  value: string[];
+  title: string;
+  onChange: (v: string[]) => void;
+}) {
+  return (
+    <label className="block">
+      {title}
+      <textarea
+        className={box}
+        rows={2}
+        defaultValue={value.join(', ')}
+        onChange={(e) => onChange(words(e.target.value))}
+      />
+    </label>
+  );
+}
+function QuestionFields({
+  q,
+  disallow,
+  catalog,
+  change,
+}: {
+  q: QuestionDefinition;
+  disallow: string[];
+  catalog: PreviewCatalog;
+  change: (q: QuestionDefinition, d: string[]) => void;
+}) {
+  const update = (v: Partial<QuestionDefinition>) => change({ ...q, ...v }, disallow);
+  const period = q.period;
+  const changePeriod = (patch: Partial<PeriodCondition>) => {
+    if (!period) return;
+    const next = { ...period, ...patch };
+    update({ period: next, prompt: periodPrompt(next) });
+  };
+  return (
+    <div className="space-y-3">
+      {period && (
+        <fieldset className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <legend className="mb-2 font-semibold">입점 불가 기준 기간</legend>
+          <label>
+            기간 종류
+            <select
+              className={box}
+              value={period.subject}
+              onChange={(e) => changePeriod({ subject: e.target.value as PeriodCondition['subject'] })}
+            >
+              <option value="delivery">상품 배송</option>
+              <option value="service">서비스 제공</option>
+            </select>
+          </label>
+          <label>
+            기간
+            <input
+              className={box}
+              type="number"
+              min={1}
+              max={3650}
+              step={1}
+              value={period.amount || ''}
+              onChange={(e) => changePeriod({ amount: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            단위
+            <select
+              className={box}
+              value={period.unit}
+              onChange={(e) => changePeriod({ unit: e.target.value as PeriodCondition['unit'] })}
+            >
+              <option value="day">일</option>
+              <option value="week">주</option>
+              <option value="month">개월</option>
+            </select>
+          </label>
+          <label>
+            조건
+            <select
+              className={box}
+              value={period.comparison}
+              onChange={(e) => changePeriod({ comparison: e.target.value as PeriodCondition['comparison'] })}
+            >
+              <option value="gt">초과</option>
+              <option value="gte">이상</option>
+            </select>
+          </label>
+        </fieldset>
+      )}
+      <label className="block">
+        구매사에게 표시할 질문
+        <input
+          className={box}
+          readOnly={!!period}
+          maxLength={160}
+          value={q.prompt}
+          onChange={(e) => update({ prompt: e.target.value })}
+        />
+      </label>
+      <p className="text-on-surface-variant">
+        표현은 쉼표나 줄바꿈으로 구분해 주세요. 예외는 일치한 구절에만 적용돼요.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Words title="질문할 표현과 별칭" value={q.triggers} onChange={(triggers) => update({ triggers })} />
+        <Words
+          title="질문하지 않을 예외 표현"
+          value={q.exceptions}
+          onChange={(exceptions) => update({ exceptions })}
+        />
+      </div>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          disabled={!!period}
+          checked={q.multi}
+          onChange={(e) => update({ multi: e.target.checked })}
+        />
+        여러 상품을 함께 고를 수 있어요
+      </label>
+      <fieldset className="space-y-2">
+        <legend className="font-medium">다음 정보가 바뀌면 이 질문의 답을 다시 확인해요</legend>
+        <div className="flex flex-wrap gap-3">
+          {(
+            [
+              ['deliveryPeriod', '배송·서비스 기간'],
+              ['salesMethods', '판매 방식'],
+              ['cashConvertible', '환금성'],
+              ['hasMarketplaceSellers', '입점 판매자'],
+            ] as const
+          ).map(([field, label]) => (
+            <label className="flex items-center gap-2" key={field}>
+              <input
+                type="checkbox"
+                checked={!!q.recheckOn?.includes(field)}
+                onChange={(e) =>
+                  update({
+                    recheckOn: e.target.checked
+                      ? [...(q.recheckOn ?? []), field]
+                      : q.recheckOn?.filter((k) => k !== field),
+                  })
+                }
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {period ? (
+        <p>기간을 정확히 비교할 수 없으면 구매사에게 질문해요. ‘네’라고 확인하면 이 PG사를 제외해요.</p>
+      ) : (
+        <>
+          <h4 className="font-semibold">보기별 적용 조건</h4>
+          {q.choices.map((c) => {
+            const edit = (patch: Partial<typeof c>) =>
+              update({ choices: q.choices.map((o) => (o.id === c.id ? { ...o, ...patch } : o)) });
+            return (
+              <div key={c.id} className="space-y-2 rounded border border-outline-variant p-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="min-w-44 flex-1">
+                    보기
+                    <input
+                      className={box}
+                      value={c.label}
+                      maxLength={100}
+                      onChange={(e) => edit({ label: e.target.value })}
+                    />
+                  </label>
+                  <label className="flex min-h-10 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={disallow.includes(c.id)}
+                      onChange={(e) =>
+                        change(q, e.target.checked ? [...disallow, c.id] : disallow.filter((x) => x !== c.id))
+                      }
+                    />
+                    이 답이면 제외
+                  </label>
+                </div>
+                <details>
+                  <summary className="cursor-pointer text-primary">상품 연결과 필수 답변 표현</summary>
+                  <div className="mt-2 space-y-3">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={!!c.detail}
+                        onChange={(e) => edit({ detail: e.target.checked, productId: undefined })}
+                      />
+                      실제 상품을 직접 입력받아요
+                    </label>
+                    {!c.detail && (
+                      <label className="block">
+                        이 답으로 확인할 상품
+                        <select
+                          className={box}
+                          value={c.productId ?? ''}
+                          onChange={(e) => edit({ productId: e.target.value || undefined })}
+                        >
+                          <option value="">보기 자체로 확인</option>
+                          {catalog.products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <Words
+                      title="이 보기를 반드시 확인할 표현"
+                      value={c.requiredBy ?? []}
+                      onChange={(requiredBy) => edit({ requiredBy })}
+                    />
+                    {q.choices.length > 2 && (
+                      <button
+                        type="button"
+                        className={secondary}
+                        onClick={() =>
+                          change(
+                            { ...q, choices: q.choices.filter((x) => x.id !== c.id) },
+                            disallow.filter((x) => x !== c.id),
+                          )
+                        }
+                      >
+                        이 보기를 빼요
+                      </button>
+                    )}
+                  </div>
+                </details>
+              </div>
+            );
+          })}
+          {q.choices.length < 12 && (
+            <button
+              type="button"
+              className={secondary}
+              onClick={() => update({ choices: [...q.choices, { id: crypto.randomUUID(), label: '' }] })}
+            >
+              보기를 추가해요
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }: Props) {
+  const [d, set] = useState(draft);
+  const [reason, explain] = useState('');
+  const [templateKey, reset] = useState(0);
+  const rule = d.rule;
+  const pg = rows.find((r) => r.id === pgId)!;
+  const live = pg.state.published.find((r) => r.id === rule.id && effective(r, kstDay()));
+  const published = pg.state.published.filter((r) => r.id === rule.id);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(d);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const related = rows.filter((r) => r.id !== pgId).flatMap((r) => r.state.published);
+  const problem = releaseProblem(d, catalog, pgId, pg.state.published, related);
+  const reusable = rows.flatMap((r) =>
+    r.state.published
+      .filter((p) => p.question && effective(p, kstDay()))
+      .map((p) => ({
+        label: r.name + ' · ' + p.title + ' (판본 ' + p.revision + ')',
+        question: p.question!,
+      })),
+  );
+  const changeRule = (patch: Partial<EligibilityRule>) => set({ ...d, rule: { ...rule, ...patch } });
+  const preset = (q?: QuestionDefinition) => {
+    reset((n) => n + 1);
+    changeRule({ question: q, disallow: q ? [q.choices[0].id] : [] });
+  };
+  const shared = rows.flatMap((row) =>
+    row.state.published
+      .filter(
+        (r) => r.question && r.question.key === rule.question?.key && (r.id !== rule.id || row.id !== pgId),
+      )
+      .map(
+        (r) => row.name + ' · ' + r.title + ' (' + r.channels.map((c) => channelNames[c]).join(', ') + ')',
+      ),
+  );
+  const values = ['original', 'source', 'confirmed', 'owner', 'next', 'note', 'conflict'] as const;
+  const labels = {
+    original: '전달받은 원문',
+    source: '자료명과 내부 출처',
+    confirmed: 'PG사 확인일',
+    owner: '확인 담당자',
+    next: '다음 검토일',
+    note: '적용 근거와 예외',
+    conflict: '내용이 다른 자료와 확인할 사항',
+  };
+  return (
+    <fieldset
+      data-unsaved-rule={dirty ? 'true' : undefined}
+      className="min-w-0 space-y-4"
+      disabled={disabled}
+    >
+      <div className={section}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-title-small font-semibold">{saved ? draft.rule.title : '새 항목'}</h2>
+          <a href="#restriction-preview" className="text-primary underline underline-offset-4">
+            적용 전후 확인으로 이동
+          </a>
+        </div>
+        {live && (
+          <div className="space-y-1 rounded bg-surface-container-low p-3">
+            <p>
+              현재 적용 중 · 판본 {live.revision} · {live.channels.map((c) => channelNames[c]).join(', ')}
+            </p>
+            {live.question && (
+              <p>
+                제외할 답 ·{' '}
+                {live.question.choices
+                  .filter((c) => live.disallow.includes(c.id))
+                  .map((c) => c.label)
+                  .join(', ')}
+              </p>
+            )}
+            <p>
+              {live.starts}부터 {live.ends ? live.ends + '까지' : '별도 중지 시까지'}
+            </p>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>
+            관리할 항목 이름
+            <input
+              className={box}
+              maxLength={120}
+              value={rule.title}
+              onChange={(e) => changeRule({ title: e.target.value })}
+              onBlur={() => {
+                if (
+                  saved ||
+                  !rule.title.trim() ||
+                  rule.target !== 'question' ||
+                  JSON.stringify(rule.question) !== JSON.stringify(draft.rule.question)
+                )
+                  return;
+                const suggested = newDraft(rule.id, rule.title.trim(), pg.state.profile);
+                reset((n) => n + 1);
+                changeRule({ question: suggested.rule.question, disallow: suggested.rule.disallow });
+              }}
+            />
+          </label>
+          <label>
+            검토 결과
+            <select
+              className={box}
+              value={d.review}
+              onChange={(e) => {
+                const review = e.target.value as Draft['review'];
+                set({
+                  ...d,
+                  review,
+                  rule: { ...rule, kind: review === 'conditional' ? 'conditional' : 'block' },
+                });
+              }}
+            >
+              {Object.entries(reviewLabels).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="sm:col-span-2">
+            제한 대상
+            <select
+              className={box}
+              value={d.coverage}
+              onChange={(e) => {
+                const coverage = e.target.value as Draft['coverage'];
+                set({ ...d, coverage, review: coverage === 'limited' ? 'reference' : d.review });
+              }}
+            >
+              <option value="unconfirmed">범위 확인 중</option>
+              <option value="admission">입점 자체가 불가한 상품 또는 조건</option>
+              <option value="limited">일부 결제수단·요율·한도 제한이나 개별 거절 사례</option>
+            </select>
+          </label>
+          {values.map((key) => (
+            <label
+              key={key}
+              className={['original', 'source', 'note', 'conflict'].includes(key) ? 'sm:col-span-2' : ''}
+            >
+              {labels[key]}
+              {['original', 'note', 'conflict'].includes(key) ? (
+                <textarea
+                  className={box}
+                  rows={2}
+                  maxLength={key === 'conflict' ? 500 : 1000}
+                  value={d[key]}
+                  onChange={(e) => set({ ...d, [key]: e.target.value })}
+                />
+              ) : (
+                <input
+                  className={box}
+                  type={key === 'confirmed' || key === 'next' ? 'date' : 'text'}
+                  value={d[key]}
+                  onChange={(e) => set({ ...d, [key]: e.target.value })}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+        {d.conflict && (
+          <label className="block">
+            PG사에 재확인한 범위와 근거
+            <textarea
+              className={box}
+              maxLength={1000}
+              value={d.resolution}
+              onChange={(e) => set({ ...d, resolution: e.target.value })}
+            />
+          </label>
+        )}
+        <p className="text-on-surface-variant">
+          심사 강화나 특정 결제수단·요율에만 해당하는 조건은 참고로 남겨 주세요. 재확인이 필요한 자료는
+          적용되지 않아요.
+        </p>
+      </div>
+
+      <div className={section}>
+        <h3 className="font-semibold">적용 범위</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>
+            시작일
+            <input
+              className={box}
+              type="date"
+              value={rule.starts}
+              onChange={(e) => changeRule({ starts: e.target.value })}
+            />
+          </label>
+          <label>
+            종료일 (선택)
+            <input
+              className={box}
+              type="date"
+              value={rule.ends ?? ''}
+              onChange={(e) => changeRule({ ends: e.target.value || undefined })}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend className="mb-2">제외할 신청 경로</legend>
+          <div className="flex flex-wrap gap-4">
+            {channels.map((c) => (
+              <label key={c} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={rule.channels.includes(c)}
+                  onChange={(e) =>
+                    changeRule({
+                      channels: e.target.checked
+                        ? [...rule.channels, c]
+                        : rule.channels.filter((x) => x !== c),
+                    })
+                  }
+                />
+                {channelNames[c]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {rule.channels.includes('signup') && catalog.partners.includes(pgId) && (
+          <p>같은 제휴 주소를 쓰는 신규 즉시 견적에도 적용돼요.</p>
+        )}
+        <label className="block">
+          판정 기준
+          <select
+            className={box}
+            value={rule.target}
+            onChange={(e) => {
+              const target = e.target.value as EligibilityRule['target'];
+              changeRule({
+                target,
+                targetId: undefined,
+                ...(target === 'question'
+                  ? {
+                      question: rule.question ?? templates.chat,
+                      disallow: rule.question ? rule.disallow : ['paid'],
+                    }
+                  : { question: undefined, disallow: [] }),
+              });
+            }}
+          >
+            <option value="question">확인 질문에 대한 답</option>
+            <option value="product">등록 상품</option>
+            <option value="industry">업종 전체</option>
+          </select>
+        </label>
+        {rule.target !== 'question' && (
+          <label className="block">
+            {rule.target === 'product' ? '판매 상품' : '업종'}
+            <select
+              className={box}
+              value={rule.targetId ?? ''}
+              onChange={(e) => changeRule({ targetId: e.target.value || undefined })}
+            >
+              <option value="">선택해 주세요</option>
+              {(rule.target === 'product' ? catalog.products : catalog.groups).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="block">
+          질문 불러오기
+          <select
+            className={box}
+            value=""
+            onChange={(e) => {
+              const key = e.target.value;
+              if (!key) return;
+              if (key === 'off') preset();
+              else if (key === 'new')
+                preset(
+                  yesNoQuestion(
+                    'sale-' + rule.id,
+                    '고객이 ‘' + rule.title.slice(0, 80) + '’ 상품을 구매하나요?',
+                    rule.title ? [rule.title.slice(0, 80)] : [],
+                  ),
+                );
+              else if (key.startsWith('copy-')) {
+                const q = reusable[Number(key.slice(5))]?.question;
+                if (q) {
+                  reset((n) => n + 1);
+                  changeRule({ question: structuredClone(q), disallow: q.period ? ['yes'] : [] });
+                }
+              } else preset(presets[key].value);
+            }}
+          >
+            <option value="">{rule.question ? '질문을 바꾸려면 선택해 주세요' : '추가 질문 없음'}</option>
+            {rule.target !== 'question' && <option value="off">추가 질문 없이 적용</option>}
+            <option value="new">직접 만들기</option>
+            <optgroup label="기본 질문">
+              {Object.entries(presets).map(([k, p]) => (
+                <option key={k} value={k}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+            {!!reusable.length && (
+              <optgroup label="검수한 질문 복사">
+                {reusable.map((q, index) => (
+                  <option key={index} value={'copy-' + index}>
+                    {q.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </label>
+        {shared.length > 0 && (
+          <p>
+            같은 질문을 쓰는 항목 · {shared.join(' / ')}. 변경 내용은 이 항목을 검수해 적용한 뒤에만 반영돼요.
+          </p>
+        )}
+        {rule.question && (
+          <QuestionFields
+            key={templateKey}
+            q={rule.question}
+            disallow={rule.disallow}
+            catalog={catalog}
+            change={(question, disallow) => changeRule({ question, disallow })}
+          />
+        )}
+      </div>
+      <div className={section}>
+        <h3 className="font-semibold" id="restriction-preview">
+          적용 전후 확인
+        </h3>
+        <p className="text-on-surface-variant">
+          불가 예문과 정상 예문을 모두 확인해 주세요. 현재 또는 예약 적용일 기준으로 상품 제한을 비교하며
+          구매사의 계약·등급 등 개별 자격은 실제 추천에서 확인해요.
+        </p>
+        {(['restricted', 'normal'] as const).map((sample) => (
+          <Preview
+            key={sample}
+            {...{ pgId, rows, catalog, sample }}
+            draft={d}
+            onChange={(value) => set({ ...d, [sample]: value })}
+          />
+        ))}
+      </div>
+      {!disabled && (
+        <div className={section}>
+          <p role="status">
+            {problem ??
+              (dirty || !saved
+                ? '먼저 초안을 저장한 뒤 적용해 주세요.'
+                : '불가 예문과 정상 예문을 확인했어요.')}
+          </p>
+          <label className="block">
+            변경 사유
+            <input className={box} value={reason} maxLength={500} onChange={(e) => explain(e.target.value)} />
+          </label>
+          <div className="flex flex-wrap justify-end gap-2">
+            {published.length > 0 && (
+              <button
+                className={secondary + ' text-error'}
+                type="button"
+                disabled={!reason.trim() || dirty}
+                onClick={() => save({ op: 'pause', id: rule.id }, reason)}
+              >
+                적용을 중지해요
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!reason.trim() || !d.original.trim() || !rule.title.trim()}
+              className={secondary}
+              onClick={() => save({ op: 'draft', draft: d }, reason)}
+            >
+              초안을 저장해요
+            </button>
+            <button
+              type="button"
+              className={primary}
+              disabled={
+                !saved ||
+                dirty ||
+                !!problem ||
+                !reason.trim() ||
+                published.some((p) => p.revision === rule.revision)
+              }
+              onClick={() => save({ op: 'publish', id: rule.id }, reason)}
+            >
+              검수를 마치고 적용해요
+            </button>
+          </div>
+        </div>
+      )}
+    </fieldset>
+  );
+}

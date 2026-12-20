@@ -76,8 +76,9 @@ export default async function IndustryDetailPage({
         title={display.displayName}
         breadcrumbs={[{ label: '업종 관리', href: '/pg-recommendations' }]}
         badges={<span className={`rounded border px-2 py-0.5 text-label-small ${policy?.risk === 'black' ? 'border-error text-error' : 'border-outline-variant'}`}>{RISK_LABELS[policy?.risk ?? 'unconfigured']}</span>}
-        description={display.examples || undefined}
-      />
+        description={display.examples || undefined}>
+        <Link className="text-primary hover:underline" href={'/pg-recommendations/restrictions?view=products&q='+encodeURIComponent(group.name)}>이 업종의 PG사별 불가 항목을 확인해요</Link>
+      </AdminPageHeader>
       <Notices error={error} saved={saved} />
       {!canEdit && <p className="text-body-small text-on-surface-variant">조회 전용입니다. 변경은 수수료 담당자에게 요청해 주세요.</p>}
 

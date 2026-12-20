@@ -216,6 +216,12 @@ DB 변경이나 기존 알림 재발송은 필요하지 않다. 배포 후 기�
 
 되돌리려면 이 레포만 이전 버전으로 돌린다. 정한 순서는 테이블에 남아 메인 앱이 계속 쓴다 — 순서도 없애려면 `DELETE FROM pg_recommendation_product_category_order`. 바꾼 순서의 이력은 감사 로그(`entity_type = 'pg_recommendation_product_category_order'`)에서 찾는다.
 
+### PG사별 입점 불가 항목 배포
+
+1. 메인 앱이 소유하는 `scripts/migrations/20261220-pg-product-eligibility.sql`을 공유 DB에 먼저 적용한다. `pg_eligibility_policies`, `product_handoffs`와 기존 상담·즉시 견적의 새 열이 필요하다. 콘솔이 스키마를 생성하지 않는다.
+2. 두 앱의 `lib/product-eligibility.ts`, `lib/product-routing.ts`, `lib/db/schema/pg-eligibility.ts`가 같은지 확인한 뒤 두 앱을 배포한다. 기존 업종 정책은 유지한다. 아직 게시한 항목이 없는 PG는 종전 자격을 유지한다.
+3. [관리 가이드](ADMIN_GUIDE.md#pg사별-입점-불가-항목)에 따라 미수신 목록, 제한과 정상 예문의 적용 전후, 어드민 권한별 동작을 확인한다. 토스 원본이나 슬랙 내용은 자동으로 적용되지 않는다. 문제 발생 시 해당 항목을 중지하고 수정한다. 이전 앱으로 복귀하면 새 자격 검사를 수행하지 않으므로 외부 이동 경로를 함께 점검한다. 감사 기록과 신규 테이블은 보존한다.
+
 ### 토스 상품 분류 배포 (0.11.2.0)
 
 `/pg-recommendations/toss-categories`는 메인 앱이 소유하는 `toss_product_categories` 테이블을 읽고 쓴다. 테이블이 없으면 이 화면만 DDL 안내를 보여주고 다른 화면은 그대로 열린다. 이 레포는 마이그레이션을 실행하지 않는다. `main`에 머지하면 운영에 자동 배포되므로 1번을 먼저 끝낸다.

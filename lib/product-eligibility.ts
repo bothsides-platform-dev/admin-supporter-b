@@ -1,0 +1,857 @@
+// Shared verbatim by bidit and admin-supporter-b. The caller supplies the catalog and
+// published PG rules. No admin notes, aliases or PG identifiers enter the question DTO.
+import { z } from 'zod';
+
+const id = z.string().regex(/^[a-z0-9_-]{1,80}$/i);
+const words = z.array(z.string().trim().min(1).max(80)).max(60);
+export const channels = ['consult', 'instant', 'signup', 'billing'] as const;
+export type Channel = (typeof channels)[number];
+export const channelNames: Record<Channel, string> = {
+  consult: '상담',
+  instant: '즉시 견적',
+  signup: '제휴 가입',
+  billing: '정기결제',
+};
+const choiceSchema = z
+  .object({
+    id,
+    label: z.string().trim().min(1).max(100),
+    detail: z.boolean().optional(),
+    productId: z.string().uuid().optional(),
+    requiredBy: words.optional(),
+  })
+  .strict();
+const periodSchema = z
+  .object({
+    subject: z.enum(['delivery', 'service']),
+    amount: z.int().min(1).max(3650),
+    unit: z.enum(['day', 'week', 'month']),
+    comparison: z.enum(['gt', 'gte']),
+  })
+  .strict();
+export type PeriodCondition = z.infer<typeof periodSchema>;
+export const questionSchema = z
+  .object({
+    period: periodSchema.optional(),
+    key: id,
+    prompt: z.string().trim().min(1).max(160),
+    multi: z.boolean(),
+    recheckOn: z
+      .array(z.enum(['salesMethods', 'cashConvertible', 'deliveryPeriod', 'hasMarketplaceSellers']))
+      .max(4)
+      .optional(),
+    triggers: words,
+    exceptions: words,
+    choices: z.array(choiceSchema).min(2).max(12),
+  })
+  .strict();
+export type QuestionDefinition = z.infer<typeof questionSchema>;
+export const eligibilityRuleSchema = z
+  .object({
+    id: z.string().uuid(),
+    revision: z.number().int().positive(),
+    title: z.string().trim().min(1).max(120),
+    kind: z.enum(['block', 'conditional']),
+    channels: z.array(z.enum(channels)).min(1).max(4),
+    target: z.enum(['question', 'product', 'industry']),
+    targetId: z.string().uuid().optional(),
+    question: questionSchema.optional(),
+    disallow: z.array(id).max(12),
+    starts: z.iso.date(),
+    ends: z.iso.date().optional(),
+  })
+  .strict();
+export type EligibilityRule = z.infer<typeof eligibilityRuleSchema>;
+export type PgRules = { pgId: string; rules: EligibilityRule[] };
+export const publishedSchema = z.array(eligibilityRuleSchema).max(500);
+export const productAnswersSchema = z
+  .array(
+    z
+      .object({
+        questionId: id,
+        choices: z
+          .array(
+            z
+              .object({
+                id,
+                detail: z.string().trim().max(100).optional(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(12),
+      })
+      .strict(),
+  )
+  .max(40);
+export type ProductAnswer = z.infer<typeof productAnswersSchema>[number];
+export const productOriginSchema = z.enum(['manual', 'auto', 'analysis', 'unknown']);
+export const productFactsSchema = z
+  .object({
+    conditions: z
+      .object({
+        salesMethods: z.array(z.string().max(30)).max(6).optional(),
+        cashConvertible: z.boolean().optional(),
+        deliveryPeriod: z.string().max(100).optional(),
+        hasMarketplaceSellers: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    mainProducts: z.string().max(200),
+    productId: z.string().uuid().optional(),
+    productOrigin: productOriginSchema.optional(),
+    productAnswers: productAnswersSchema.optional(),
+    industryGroupId: z.string().uuid().optional(),
+    customIndustryName: z.string().max(100).optional(),
+  })
+  .strict();
+export type ProductFacts = z.infer<typeof productFactsSchema>;
+export type Catalog = {
+  products: { id: string; name: string; groupId: string | null }[];
+  groups: { id: string; name: string; black: boolean }[];
+};
+export type PurchaserQuestion = {
+  id: string;
+  prompt: string;
+  multi: boolean;
+  choices: { id: string; label: string; detail?: boolean }[];
+  error?: string;
+};
+export type ProductCheck = { questions: PurchaserQuestion[]; error?: string };
+export type Block = { pgId: string; channels: Channel[]; ruleId: string; revision: number };
+
+export function yesNoQuestion(
+  key: string,
+  prompt: string,
+  triggers: string[],
+  exceptions: string[] = [],
+): QuestionDefinition {
+  return {
+    key,
+    prompt,
+    triggers,
+    exceptions,
+    multi: false,
+    choices: [
+      { id: 'yes', label: '네' },
+      { id: 'no', label: '아니요' },
+    ],
+  };
+}
+
+export function periodPrompt(p: PeriodCondition) {
+  const unit = { day: '일', week: '주', month: '개월' }[p.unit];
+  const period = String(p.amount) + unit;
+  const subject = p.subject === 'delivery' ? '상품을 배송하기까지' : '서비스 제공을 마치기까지';
+  return (
+    '결제 후 ' +
+    subject +
+    ' ' +
+    period +
+    (p.comparison === 'gt' ? (p.unit === 'week' ? '를' : '을') + ' 초과하나요?' : ' 이상 걸리나요?')
+  );
+}
+
+// An aggregate D+n could mean delivery or service. Compare only a typed, exact
+// duration for this one product. Months are never approximated as days.
+function periodChoice(input: ProductFacts, p: PeriodCondition) {
+  const text = input.conditions?.deliveryPeriod?.normalize('NFKC').trim() ?? '';
+  const match = /^(배송|서비스(?:\s*제공)?)\s*[:：]?\s*(\d{1,4})\s*(일|주|개월)$/.exec(text);
+  if (
+    !match ||
+    (match[1] === '배송') !== (p.subject === 'delivery') ||
+    (match[3] === '개월') !== (p.unit === 'month')
+  )
+    return;
+  const duration = Number(match[2]) * (match[3] === '주' ? 7 : 1);
+  const limit = p.amount * (p.unit === 'week' ? 7 : 1);
+  return (p.comparison === 'gte' ? duration >= limit : duration > limit) ? 'yes' : 'no';
+}
+
+// These questions identify what the buyer sells. Only a reviewed, published PG rule
+// can exclude a PG. A shared question is asked once, even for multiple PGs.
+export const templates = {
+  chat: {
+    key: 'chat',
+    prompt: '고객이 무엇에 돈을 내나요?',
+    multi: true,
+    triggers: [
+      '채팅',
+      '챗팅',
+      '체팅',
+      '오픈챗',
+      '채팅앱',
+      '랜덤챗',
+      '랜덤톡',
+      'chat',
+      'chatting',
+      '폰팅',
+      '060전화',
+      '유료 대화권',
+      '익명 대화방 입장권',
+    ],
+    exceptions: [
+      '문의는 채팅으로',
+      '문의 사항은 채팅으로',
+      'ChatGPT',
+      '채팅으로 문의',
+      '상담은 채팅으로',
+      '주문은 채팅으로',
+      '채팅으로 주문을 받',
+      '유료 대화권은 판매하지 않',
+      '유료 대화권을 판매하지 않',
+      '유료 채팅 이용권은 판매하지 않',
+      '유료 채팅 이용권을 판매하지 않',
+      '익명 대화방 입장권은 판매하지 않',
+      '익명 대화방 입장권을 판매하지 않',
+      '채팅은 제공하지 않',
+    ],
+    choices: [
+      {
+        id: 'paid',
+        label: '다른 사람과 대화할 때 쓰는 이용권이나 포인트',
+        requiredBy: ['유료 채팅 이용권', '유료 대화권', '익명 대화방 입장권'],
+      },
+      { id: 'ai', label: 'AI와 대화하는 서비스' },
+      { id: 'business', label: '기업이 고객 상담에 쓰는 채팅 프로그램' },
+      { id: 'order', label: '채팅으로 주문이나 문의를 받는 다른 상품', detail: true },
+      { id: 'other', label: '그 밖의 상품이나 서비스', detail: true },
+    ],
+  },
+  random: yesNoQuestion(
+    'random',
+    '고객이 결제한 뒤에 받을 상품이 무작위로 정해지나요?',
+    ['랜덤박스', '랜덤 상품', '럭키박스', '미스터리박스', '뽑기'],
+    ['무료 추첨 행사'],
+  ),
+  usedPhone: yesNoQuestion(
+    'used-phone',
+    '중고 휴대폰 본체를 판매하나요?',
+    ['중고폰', '중고 휴대폰', '리퍼폰', '공기계', '휴대폰', '스마트폰'],
+    ['중고폰 케이스', '중고폰용 케이스', '새 휴대폰'],
+  ),
+  figure: yesNoQuestion(
+    'figure',
+    '피규어 본체를 판매하나요?',
+    ['피규어', '프라모델', '미니어처'],
+    ['피규어 진열장', '피규어 보관함'],
+  ),
+  introduction: yesNoQuestion(
+    'introduction',
+    '고객이 소개팅이나 만남 서비스를 이용하기 위해 결제하나요?',
+    ['소개팅', '만남 사이트', '소개 서비스', '만남 주선'],
+    ['결혼중매', '결혼 중매'],
+  ),
+  animal: yesNoQuestion('animal', '살아 있는 동물을 분양하거나 판매하나요?', [
+    '동물 분양',
+    '강아지 분양',
+    '고양이 분양',
+    '생물 판매',
+  ]),
+  points: yesNoQuestion(
+    'points',
+    '고객이 돈을 내고 포인트를 충전하나요?',
+    ['포인트', '캐시 충전', '코인 충전'],
+    ['무료 적립 포인트'],
+  ),
+  cosmetics: yesNoQuestion('cosmetics', '고객을 직접 방문해서 화장품을 판매하나요?', [
+    '화장품',
+    '화장품 방판',
+    '뷰티방판',
+  ]),
+  delivery: {
+    ...yesNoQuestion('delivery', '결제 후 상품을 배송하기까지 6주를 초과하나요?', [
+      '예약 판매',
+      '주문 제작',
+      '예약배송',
+      '배송대행',
+    ]),
+    period: { subject: 'delivery', amount: 6, unit: 'week', comparison: 'gt' },
+    recheckOn: ['deliveryPeriod', 'salesMethods'],
+  },
+  proxy: yesNoQuestion('proxy', '고객을 대신해 상품을 구매하나요?', ['구매대행', '해외 직구']),
+} satisfies Record<string, QuestionDefinition>;
+
+export const comparisonKey = (s: string) =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]|[\u318D\u119E]/gu, '');
+const basic = (s: string) =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\p{Cf}/gu, '');
+const meaningful = (s: string) =>
+  !['', '기타', '서비스', '상품', '기타상품', '기타서비스', '미정', '없음'].includes(comparisonKey(s));
+export function effective(rule: EligibilityRule, date: string) {
+  return rule.starts <= date && (!rule.ends || date <= rule.ends);
+}
+const genericChat = (name: string) =>
+  [
+    '채팅',
+    '챗팅',
+    '체팅',
+    '오픈챗',
+    'chat',
+    'chatting',
+    '랜덤채팅',
+    '채팅앱',
+    '랜덤챗',
+    '랜덤톡',
+    '영상채팅',
+    '폰팅',
+  ].includes(comparisonKey(name));
+export function ruleProblem(rule: EligibilityRule, catalog: Catalog): string | undefined {
+  if (rule.ends && rule.ends < rule.starts) return '종료일은 시작일과 같거나 늦어야 해요.';
+  if (rule.target === 'industry' && !catalog.groups.some((g) => g.id === rule.targetId))
+    return '연결할 업종을 확인해 주세요.';
+  if (rule.target === 'product' && !catalog.products.some((p) => p.id === rule.targetId))
+    return '연결할 상품을 확인해 주세요.';
+  const q = rule.question;
+  if (
+    rule.target === 'product' &&
+    !q &&
+    genericChat(catalog.products.find((p) => p.id === rule.targetId)?.name ?? '')
+  )
+    return '채팅처럼 결제 대상이 여러 가지인 상품은 확인 질문과 제외할 답을 연결해 주세요.';
+  if (!q)
+    return rule.target === 'question' || rule.kind === 'conditional' || rule.disallow.length
+      ? '조건과 확인 질문을 연결해 주세요.'
+      : undefined;
+  if (rule.target === 'question' && !q.triggers.length) return '질문을 표시할 표현을 추가해 주세요.';
+  if (!rule.disallow.length || rule.disallow.some((x) => !q.choices.some((c) => c.id === x)))
+    return '제외할 답을 선택해 주세요.';
+  if (
+    q.period &&
+    (rule.disallow.length !== 1 ||
+      rule.disallow[0] !== 'yes' ||
+      q.multi ||
+      q.prompt !== periodPrompt(q.period) ||
+      q.choices.length !== 2 ||
+      q.choices.some(
+        (c) =>
+          c.productId ||
+          c.detail ||
+          c.requiredBy?.length ||
+          !((c.id === 'yes' && c.label === '네') || (c.id === 'no' && c.label === '아니요')),
+      ))
+  )
+    return '기간 기준의 질문과 네, 아니요 보기를 확인해 주세요.';
+  const ids = new Set(q.choices.map((c) => c.id));
+  if (
+    ids.size !== q.choices.length ||
+    new Set(q.choices.map((c) => comparisonKey(c.label))).size !== ids.size
+  )
+    return '서로 다른 보기를 등록해 주세요.';
+  const required = new Map<string, string>();
+  const exceptions = new Set(q.exceptions.map(comparisonKey));
+  for (const word of [...q.triggers, ...q.exceptions])
+    if (!comparisonKey(word)) return '기호만으로 표현을 등록할 수 없어요.';
+  for (const value of q.triggers)
+    if (exceptions.has(comparisonKey(value))) return '같은 표현이 질문과 예외에 모두 있어요.';
+  for (const c of q.choices) {
+    if (c.detail && c.productId) return '직접 입력 보기에는 상품을 미리 연결할 수 없어요.';
+    if (c.productId && !catalog.products.some((p) => p.id === c.productId))
+      return '보기에 연결한 판매 상품이 없어요.';
+    for (const value of c.requiredBy ?? []) {
+      const k = comparisonKey(value);
+      if (genericChat(value)) return '채팅처럼 모호한 표현으로는 특정 답을 요구할 수 없어요.';
+      if (!k || exceptions.has(k) || (required.has(k) && required.get(k) !== c.id))
+        return '필수 답을 정하는 표현이 서로 충돌해요.';
+      required.set(k, c.id);
+    }
+  }
+}
+
+// Keys invalidate an old answer after the product or the meaning of an option changes.
+// They are never permissions. Every answer is checked against the server-side choices.
+function displayKey(value: string) {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+function questionId(q: QuestionDefinition, input: ProductFacts) {
+  return (
+    'q-' +
+    displayKey(
+      JSON.stringify([
+        q.key,
+        q.prompt,
+        q.multi,
+        q.period,
+        q.period ? input.conditions?.deliveryPeriod : undefined,
+        q.choices.map((c) => [c.id, c.label, c.detail, c.productId]),
+        input.mainProducts.trim(),
+        input.productId,
+        input.productOrigin,
+        input.industryGroupId,
+        input.customIndustryName?.trim(),
+        q.recheckOn?.map((field) => [field, input.conditions?.[field]]),
+      ]),
+    )
+  );
+}
+function stripped(text: string, exceptions: string[]) {
+  let compact = comparisonKey(text);
+  for (const x of exceptions
+    .map(comparisonKey)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)) {
+    compact = compact.replaceAll(x, '|');
+  }
+  return compact;
+}
+function includesWord(text: string, compact: string, word: string) {
+  const key = comparisonKey(word);
+  if (!key || !compact.includes(key)) return false;
+  if (!/^[a-z0-9]+$/.test(key)) return true;
+  // English tokens must not turn e.g. ChatGPT into a chat-service application.
+  return new RegExp('(?:^|[^a-z0-9])' + key.split('').join('[^a-z0-9]*') + '(?![a-z0-9])').test(basic(text));
+}
+function hits(q: QuestionDefinition, text: string) {
+  const compact = stripped(text, q.exceptions);
+  const has = (w: string) => includesWord(text, compact, w);
+  const required = q.choices.filter((c) => c.requiredBy?.some(has)).map((c) => c.id);
+  return { required, matched: required.length > 0 || q.triggers.some(has) };
+}
+
+export type ProductAssessment = ProductCheck & {
+  blocked: Block[];
+  black: boolean;
+  configurationError: boolean;
+  consultOnly: boolean;
+  groupIds: string[];
+  productIds: string[];
+  names: string[];
+  decided: ProductAnswer[];
+  matched: string[];
+  evidence: {
+    pgId: string;
+    ruleId: string;
+    revision: number;
+    expressions: string[];
+    exceptions: string[];
+    applied: boolean;
+  }[];
+};
+const repeat = '고객이 결제하면 무엇을 받는지 적어 주세요.';
+export function assessProducts(
+  input: ProductFacts,
+  catalog: Catalog,
+  policies: PgRules[],
+  date: string,
+): ProductAssessment {
+  const out: ProductAssessment = {
+    questions: [],
+    blocked: [],
+    black: false,
+    configurationError: false,
+    consultOnly: false,
+    groupIds: [],
+    productIds: [],
+    names: [],
+    decided: [],
+    matched: [],
+    evidence: [],
+  };
+  // Older requests can have an industry and no product. A supplement is
+  // private, and must go through the exact same checks as an initial entry.
+  const needsName = !meaningful(input.mainProducts);
+  if (needsName) {
+    const field: QuestionDefinition = {
+      key: 'product-name',
+      prompt: '고객이 결제하면 무엇을 받나요?',
+      multi: false,
+      choices: [{ id: 'name', label: '실제 판매하는 상품이나 서비스', detail: true }],
+      triggers: [],
+      exceptions: [],
+    };
+    const id = questionId(field, input);
+    const answers = input.productAnswers?.filter((a) => a.questionId === id) ?? [];
+    const choices = answers[0]?.choices ?? [];
+    const name = choices[0]?.detail?.trim();
+    if (
+      answers.length !== 1 ||
+      choices.length !== 1 ||
+      choices[0].id !== 'name' ||
+      !name ||
+      name.length > 100 ||
+      !meaningful(name)
+    ) {
+      out.questions.push({
+        id,
+        prompt: field.prompt,
+        multi: false,
+        choices: field.choices,
+        ...(answers.length && { error: repeat }),
+      });
+      return out;
+    }
+    out.decided.push({ questionId: id, choices: [{ id: 'name', detail: name }] });
+    input = { ...input, mainProducts: name };
+  }
+  const questionLimit = 40 - out.decided.length;
+  const active = policies.flatMap((p) =>
+    p.rules.filter((r) => effective(r, date)).map((rule) => ({ rule, pgId: p.pgId })),
+  );
+  const products = new Map(catalog.products.map((p) => [p.id, p]));
+  const groups = new Map(catalog.groups.map((g) => [g.id, g]));
+  if (active.some(({ rule }) => ruleProblem(rule, catalog))) {
+    out.configurationError = true;
+    return out;
+  }
+  if (
+    (input.productId && !products.has(input.productId)) ||
+    (input.industryGroupId && !groups.has(input.industryGroupId)) ||
+    (input.productId &&
+      input.industryGroupId &&
+      products.get(input.productId)?.groupId !== input.industryGroupId)
+  ) {
+    out.error = '상품과 연결된 업종이 바뀌었어요. 판매 상품을 다시 선택해 주세요.';
+    return out;
+  }
+  const raw = [...new Set([input.mainProducts, input.customIndustryName].filter((s): s is string => !!s))];
+  const explicitProducts = new Set<string>();
+  const explicitGroups = new Set<string>();
+  const original = products.get(input.productId ?? '');
+  const rawHits = hits(templates.chat, input.mainProducts);
+  const inferred =
+    input.productOrigin === 'auto' ||
+    input.productOrigin === 'analysis' ||
+    (!!original && input.productOrigin !== 'manual');
+  const inferredGroup = input.industryGroupId ?? original?.groupId;
+  const guardedSelection =
+    inferred &&
+    (!!groups.get(inferredGroup ?? '')?.black ||
+      active.some(
+        ({ rule }) =>
+          !rule.question &&
+          ((rule.target === 'product' && rule.targetId === original?.id) ||
+            (rule.target === 'industry' && rule.targetId === inferredGroup)),
+      ));
+  const askFirst = (rawHits.matched && input.productOrigin !== 'manual') || guardedSelection;
+  const selected = new Set<string>();
+  const titles = new Set<string>();
+  const unresolved = new Set<string>();
+  const trackGroup = (groupId: string) => {
+    explicitGroups.add(groupId);
+    if (groups.get(groupId)?.black) out.black = true;
+  };
+  const trackProduct = (p: Catalog['products'][number]) => {
+    explicitProducts.add(p.id);
+    if (p.groupId) trackGroup(p.groupId);
+  };
+  function registerName(value: string) {
+    const key = comparisonKey(value);
+    let linked = false;
+    for (const p of catalog.products)
+      if (comparisonKey(p.name) === key) {
+        trackProduct(p);
+        if (p.groupId) linked = true;
+      }
+    for (const g of catalog.groups)
+      if (comparisonKey(g.name) === key) {
+        trackGroup(g.id);
+        linked = true;
+      }
+    return linked;
+  }
+  // A generic word or a guessed product alone is not proof of a prohibited sale.
+  for (const value of raw) if (!genericChat(value)) registerName(value);
+  // A conjunction can name two different products even when the search UI
+  // selected just one. Match complete segments, never arbitrary substrings.
+  const registerSegments = (text: string) => {
+    // Compound catalog names can themselves contain punctuation.
+    if (
+      catalog.products.some((p) => comparisonKey(p.name) === comparisonKey(text)) ||
+      catalog.groups.some((g) => comparisonKey(g.name) === comparisonKey(text))
+    )
+      return;
+    const segments = text
+      .split(/[,，·+&/\n]|(?:와|과|및)\s+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segments.length < 2) return;
+    for (const segment of segments) {
+      const name = segment.replace(/\s*(?:판매|판매중|팝니다)$/, '').trim();
+      if (
+        !meaningful(name) ||
+        genericChat(name) ||
+        hits(templates.chat, name).matched ||
+        /^(?:문의|연락처|상담|주문은|배송은|무료\s*(?:추첨|증정|배송))|판매하지\s*않|판매\s*안\s*함/u.test(
+          name,
+        ) ||
+        templates.chat.exceptions.some((phrase) => comparisonKey(name).includes(comparisonKey(phrase)))
+      )
+        continue;
+      const product = catalog.products.find((p) => comparisonKey(p.name) === comparisonKey(name));
+      const group = catalog.groups.find((g) => comparisonKey(g.name) === comparisonKey(name));
+      // A Black name inside prose still needs an explicit answer below.
+      if (group?.black || groups.get(product?.groupId ?? '')?.black) continue;
+      if (product) trackProduct(product);
+      else if (group) trackGroup(group.id);
+      if (!product?.groupId && !group) unresolved.add(comparisonKey(name));
+      titles.add(product?.name ?? group?.name ?? name);
+    }
+  };
+  registerSegments(input.mainProducts);
+  if (original && !askFirst) trackProduct(original);
+  if (input.industryGroupId && !askFirst) trackGroup(input.industryGroupId);
+  if (out.black) {
+    out.groupIds = [...explicitGroups];
+    return out;
+  }
+  const questions = new Map<string, { q: QuestionDefinition; required: Set<string> }>();
+  const attach = (q: QuestionDefinition, force = false) => {
+    const id = questionId(q, input);
+    const found = raw.map((t) => hits(q, t));
+    if (!force && !found.some((h) => h.matched)) return;
+    const item = questions.get(id) ?? { q, required: new Set<string>() };
+    for (const hit of found) for (const c of hit.required) item.required.add(c);
+    questions.set(id, item);
+  };
+  const applies = (rule: EligibilityRule) =>
+    rule.target === 'question' ||
+    (rule.target === 'industry' ? explicitGroups.has(rule.targetId!) : explicitProducts.has(rule.targetId!));
+  const matchesRule = (rule: EligibilityRule) => {
+    if (!applies(rule)) return false;
+    const q = rule.question;
+    if (!q) return true;
+    if (raw.some((t) => hits(q, t).matched)) return true;
+    if (rule.target === 'question') return false;
+    return !raw.some((t) => q.exceptions.some((w) => includesWord(t, comparisonKey(t), w)));
+  };
+  const addChat = () => {
+    if (!active.some(({ rule }) => rule.question?.key === 'chat' && matchesRule(rule)))
+      attach(templates.chat);
+  };
+  addChat();
+  const confirmSelection =
+    guardedSelection &&
+    !rawHits.matched &&
+    !(original && explicitProducts.has(original.id)) &&
+    !(inferredGroup && !original && explicitGroups.has(inferredGroup));
+  if (confirmSelection) {
+    const id = input.industryGroupId ?? original?.groupId;
+    const name = original?.name ?? groups.get(id ?? '')?.name;
+    if (name && (id || original)) {
+      const q = yesNoQuestion(
+        'group-' + (id ?? original?.id),
+        '실제로 판매하는 상품이 ‘' + name + '’에 해당하나요?',
+        [],
+      );
+      if (original) q.choices[0].productId = original.id;
+      attach(q, true);
+    }
+  }
+  const discover = () => {
+    for (const { rule } of active)
+      if (rule.question && matchesRule(rule)) attach(rule.question, rule.target !== 'question');
+    // Only exact registered names or explicit answers can block. A name inside a
+    // sentence asks for confirmation instead, even if another industry was selected.
+    for (const p of catalog.products) {
+      if (
+        explicitProducts.has(p.id) ||
+        comparisonKey(p.name).length < 2 ||
+        genericChat(p.name) ||
+        (confirmSelection && original?.id === p.id)
+      )
+        continue;
+      if (
+        !(p.groupId && groups.get(p.groupId)?.black) &&
+        !active.some(
+          ({ rule }) =>
+            (rule.target === 'product' && rule.targetId === p.id) ||
+            (rule.target === 'industry' && rule.targetId === p.groupId),
+        )
+      )
+        continue;
+      if (hits(templates.chat, p.name).matched && rawHits.matched) continue;
+      const q = yesNoQuestion(
+        'product-' + p.id,
+        p.name + ' 상품도 함께 판매하나요?',
+        [p.name],
+        [p.name + '은 판매하지 않', p.name + '는 판매하지 않', p.name + ' 판매 안 함'],
+      );
+      q.choices[0].productId = p.id;
+      q.choices[0].requiredBy = [p.name + ' 판매'];
+      attach(q);
+    }
+  };
+  discover();
+  const responses = new Map<string, ProductAnswer>();
+  const answers = input.productAnswers ?? [];
+  const invalid = new Map<string, string>();
+  const visited = new Set<string>();
+  // Resolve only reachable questions. A direct answer may introduce another
+  // product/question, never a free-standing choice supplied by the client.
+  for (const [key, { q, required }] of questions) {
+    if (questions.size > questionLimit) {
+      out.configurationError = true;
+      return out;
+    }
+    const known =
+      q.period &&
+      questions.size === 1 &&
+      explicitProducts.size <= 1 &&
+      explicitGroups.size <= 1 &&
+      !unresolved.size
+        ? periodChoice(input, q.period)
+        : undefined;
+    const answer: ProductAnswer | undefined = known
+      ? { questionId: key, choices: [{ id: known }] }
+      : answers.find((a) => a.questionId === key);
+    if (!answer) continue;
+    const ids = new Set(answer.choices.map((c) => c.id));
+    if (
+      (!known && answers.filter((a) => a.questionId === key).length !== 1) ||
+      ids.size !== answer.choices.length ||
+      !ids.size ||
+      (!q.multi && ids.size !== 1) ||
+      answer.choices.some((c) => !q.choices.some((option) => option.id === c.id))
+    ) {
+      invalid.set(key, '해당하는 항목을 다시 골라 주세요.');
+      continue;
+    }
+    for (const picked of answer.choices) {
+      const option = q.choices.find((c) => c.id === picked.id)!;
+      const detail = picked.detail?.trim();
+      if (confirmSelection && q.key === 'group-' + (inferredGroup ?? original?.id)) {
+        if (picked.id === 'yes' && inferredGroup) trackGroup(inferredGroup);
+        if (picked.id === 'no') titles.add(input.mainProducts);
+      }
+      if (option.detail) {
+        if (!detail || !meaningful(detail) || hits(q, detail).matched) {
+          invalid.set(key, repeat);
+          continue;
+        }
+        raw.push(detail);
+        titles.add(detail);
+        if (!registerName(detail)) {
+          const count = titles.size;
+          registerSegments(detail);
+          if (titles.size === count) unresolved.add(comparisonKey(detail));
+        }
+      } else if (detail) {
+        invalid.set(key, '선택한 상품을 다시 확인해 주세요.');
+      } else if (option.productId) {
+        const p = products.get(option.productId);
+        if (!p) {
+          out.configurationError = true;
+          return out;
+        }
+        trackProduct(p);
+        titles.add(p.name);
+        raw.push(p.name);
+        if (!p.groupId) unresolved.add(p.id);
+      } else if (q.multi) {
+        const exact = catalog.products.find((p) =>
+          option.requiredBy?.some((w) => comparisonKey(p.name) === comparisonKey(w)),
+        );
+        if (exact) {
+          trackProduct(exact);
+          titles.add(exact.name);
+          if (!exact.groupId) unresolved.add(exact.id);
+        } else {
+          titles.add(option.label);
+          if (!registerName(option.label)) unresolved.add(option.id);
+        }
+      }
+      selected.add(key + '/' + option.id);
+    }
+    if ([...required].some((x) => !ids.has(x)))
+      invalid.set(key, '함께 판매하는 상품을 모두 고르거나 처음 적은 내용을 수정해 주세요.');
+    visited.add(key);
+    responses.set(key, answer);
+    discover();
+    addChat();
+  }
+  for (const [key, { q, required }] of questions) {
+    const answer = responses.get(key);
+    if (answer && [...required].some((x) => !selected.has(key + '/' + x)))
+      invalid.set(key, '결제하는 상품을 모두 확인해 주세요.');
+    if (answer && !invalid.has(key)) out.decided.push(answer);
+    if (!visited.has(key) || invalid.has(key))
+      out.questions.push({
+        id: key,
+        prompt: q.prompt,
+        multi: q.multi,
+        choices: q.choices.map(({ id, label, detail }) => ({
+          id,
+          label,
+          ...(detail ? { detail: true } : {}),
+        })),
+        ...(invalid.has(key) ? { error: invalid.get(key) } : {}),
+      });
+  }
+  if (questions.size > questionLimit) {
+    out.configurationError = true;
+    return out;
+  }
+  if (
+    askFirst &&
+    rawHits.required.length &&
+    original &&
+    !genericChat(original.name) &&
+    !groups.get(original.groupId ?? '')?.black &&
+    comparisonKey(input.mainProducts).includes(comparisonKey(original.name))
+  ) {
+    trackProduct(original);
+    titles.add(original.name);
+  }
+  out.groupIds = [...explicitGroups];
+  out.productIds = [...explicitProducts];
+  out.names = needsName && !titles.size ? [input.mainProducts] : [...titles];
+  out.consultOnly =
+    explicitGroups.size > 1 || (unresolved.size > 0 && explicitGroups.size + unresolved.size > 1);
+  if (out.black) {
+    out.questions = [];
+    return out;
+  }
+  if (out.questions.length) return out;
+  for (const { rule, pgId } of active) {
+    const q = rule.question;
+    const applied = matchesRule(rule);
+    const found = (words: string[]) =>
+      words.filter((w) => raw.some((t) => includesWord(t, comparisonKey(t), w)));
+    const expressions = q ? found([...q.triggers, ...q.choices.flatMap((c) => c.requiredBy ?? [])]) : [];
+    const exceptions = q ? found(q.exceptions) : [];
+    if (applied || exceptions.length)
+      out.evidence.push({ pgId, ruleId: rule.id, revision: rule.revision, expressions, exceptions, applied });
+    if (!applied) continue;
+    if (rule.question) {
+      const key = questionId(rule.question, input);
+      if (!responses.has(key)) continue;
+      out.matched.push(rule.id);
+      if (!rule.disallow.some((x) => selected.has(key + '/' + x))) continue;
+    } else out.matched.push(rule.id);
+    out.blocked.push({ pgId, channels: rule.channels, ruleId: rule.id, revision: rule.revision });
+  }
+  return out;
+}
+
+export function allowsProduct(
+  result: ProductAssessment,
+  pgId: string,
+  channel: Channel,
+  partnerInstant = false,
+) {
+  return (
+    !result.error &&
+    !result.black &&
+    !result.configurationError &&
+    !result.questions.length &&
+    (!result.consultOnly || channel === 'consult') &&
+    !result.blocked.some(
+      (b) =>
+        b.pgId === pgId &&
+        (b.channels.includes(channel) ||
+          (channel === 'instant' && partnerInstant && b.channels.includes('signup'))),
+    )
+  );
+}
+
+export function kstDay(now = new Date()) {
+  return new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+}

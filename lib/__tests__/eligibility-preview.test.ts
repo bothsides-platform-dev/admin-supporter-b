@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { checkSample, emptyState, newDraft, type PgRow, type PreviewCatalog } from '../eligibility-editor';
+import { kstDay, templates, type EligibilityRule, type ProductFacts } from '../product-eligibility';
+import { previewRoutes } from '../eligibility-preview';
+import { tossReference } from '../toss-eligibility-reference';
+
+const pgId = randomUUID(),
+  other = randomUUID(),
+  groupId = randomUUID(),
+  productId = randomUUID();
+const rows: PgRow[] = [
+  { id: pgId, name: '가 결제', status: 'active', state: emptyState() },
+  { id: other, name: '나 결제', status: 'active', state: emptyState() },
+  { id: randomUUID(), name: '테스트 결제', status: 'active', state: emptyState() },
+  { id: randomUUID(), name: '다 결제', status: 'suspended', state: emptyState() },
+];
+const catalog: PreviewCatalog = {
+  groups: [{ id: groupId, name: '쇼핑몰', black: false }],
+  products: [{ id: productId, name: '의류', groupId }],
+  candidates: { [groupId]: [pgId] },
+  partners: [pgId, other],
+  defaults: rows.map((p) => p.id),
+  white: [groupId],
+  billing: [pgId],
+};
+const rule: EligibilityRule = {
+  id: randomUUID(),
+  revision: 2,
+  kind: 'block',
+  title: '의류',
+  starts: '2026-12-01',
+  channels: ['consult', 'signup', 'instant', 'billing'],
+  target: 'product',
+  targetId: productId,
+  disallow: [],
+};
+const preview = (rules: EligibilityRule[], facts: ProductFacts = { mainProducts: '의류' }) =>
+  previewRoutes({ rows, catalog, pgId, day: '2026-12-20', facts, policies: [{ pgId, rules }] });
+
+describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () => {
+  it('후보가 소진되면 활성 기본 후보만 남고 특정 PG 직접 신청은 제외된다', () => {
+    const before = preview([]);
+    expect(before.entry).toBe('업종 후보 가 결제');
+    expect(before.channels).toEqual({
+      consult: '후보 유지',
+      instant: '후보 유지',
+      signup: '후보 유지',
+      billing: '후보 유지',
+    });
+    const result = preview([rule]);
+    expect(result.entry).toBe('기본 후보 나 결제');
+    expect(result.channels).toEqual({
+      consult: '후보 제외',
+      instant: '후보 제외',
+      signup: '후보 제외',
+      billing: '후보 제외',
+    });
+    expect(result.evidence).toContain('의류 · 제외');
+  });
+  it('전체 접수 불가 업종에서도 PG 개별 규칙의 일치 근거는 구분해 보여준다', () => {
+    const result = previewRoutes({
+      rows,
+      catalog: { ...catalog, groups: catalog.groups.map((g) => ({ ...g, black: true })) },
+      facts: { mainProducts: '의류' },
+      policies: [{ pgId, rules: [rule] }],
+      day: '2026-12-20',
+      pgId,
+    });
+    expect(result.entry).toBe('전체 접수 불가');
+    expect(result.channels.signup).toBe('전체 접수 불가');
+    expect(result.evidence).toContain('의류 · 개별 규칙만 보면 제외');
+  });
+  it('가입 전용 규칙은 상담과 정기결제를 허용하고 제휴 주소를 사용하는 즉시 견적을 함께 제외한다', () => {
+    const result = preview([{ ...rule, channels: ['signup'] }]);
+    expect(result.entry).toBe('업종 후보 가 결제');
+    expect(result.channels).toEqual({
+      consult: '후보 유지',
+      instant: '후보 제외',
+      signup: '후보 제외',
+      billing: '후보 유지',
+    });
+  });
+  it('질문과 예외에 따라 추천이 달라지고 미수신 PG의 후보 자격은 유지된다', () => {
+    const draft = newDraft(rule.id, '피규어', emptyState().profile);
+    draft.rule.channels = ['consult', 'signup'];
+    const raw = { mainProducts: '피규어' };
+    const questionId = checkSample(draft, pgId, catalog, raw).questions[0].id;
+    const restricted = preview([draft.rule], {
+      ...raw,
+      productAnswers: [{ questionId, choices: [{ id: 'yes' }] }],
+    });
+    expect(restricted.entry).toBe('기본 후보 나 결제');
+    const normal = preview([draft.rule], { mainProducts: '피규어 진열장' });
+    expect(normal.entry).toBe('기본 후보 가 결제, 나 결제');
+    expect(normal.evidence.join('')).toContain('예외 피규어 진열장');
+    expect(preview([draft.rule], raw).questions).toHaveLength(1);
+  });
+  it('토스의 취급 구분만 원본으로 대조하며 코드가 붙은 항목도 확인 전에는 활성화하지 않는다', () => {
+    const raw = {
+      categoryDepth: [{ code: 'A', name: '서비스' }],
+      originName: '채팅',
+      keywords: [],
+      cautionLevel: { code: 'C', name: '주의' },
+      wirelessProductType: { code: 'X', name: '불가' },
+      description: '상품에 따라 확인',
+    };
+    const row = { id: randomUUID(), raw, code: 'A-1', capturedOn: kstDay() };
+    const source = tossReference([row, { ...row, id: randomUUID(), raw: null }]);
+    expect(source).toEqual([expect.objectContaining({ classification: '주의', name: '채팅' })]);
+    const draft = newDraft(randomUUID(), '[분류 A-1] 채팅', emptyState().profile);
+    expect(draft.rule.question).toEqual(templates.chat);
+    expect(draft.review).toBe('review');
+    expect(draft.rule.channels).toEqual([]);
+  });
+});

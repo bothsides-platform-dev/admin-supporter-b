@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { AdminPageHeader } from '@/components/AdminPageHeader';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ProductBrowser } from '@/components/ProductBrowser';
@@ -95,7 +96,9 @@ export default async function ProductManagementPage({
   return (
     <div className="max-w-5xl space-y-6">
       <AdminPageHeader title="상품 관리" breadcrumbs={[{ label: '업종 관리', href: '/pg-recommendations' }]}
-        description="구매사가 견적을 작성할 때 고르는 판매 상품이에요. 상품을 업종에 연결하면 구매사가 그 상품을 골랐을 때 연결 업종의 접수 기준과 추천 PG를 적용해요." />
+        description="구매사가 견적을 작성할 때 고르는 판매 상품이에요. 상품을 업종에 연결하면 구매사가 그 상품을 골랐을 때 연결 업종의 접수 기준과 추천 PG를 적용해요.">
+        <Link href="/pg-recommendations/restrictions?view=products" className="text-primary hover:underline">상품별 입점 불가 항목을 비교해요</Link>
+      </AdminPageHeader>
       <Notices error={error} saved={saved} savedMessage={order ? '분류 순서를 저장했어요.' : deleted ? '상품을 삭제했어요.' : '저장했어요.'} />
       <p role="note" className="rounded border border-outline px-4 py-3 text-body-small">
         {products.length === 0
