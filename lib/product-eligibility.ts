@@ -3,7 +3,7 @@
 import { z } from 'zod';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,80}$/i);
-const words = z.array(z.string().trim().min(1).max(80)).max(60);
+const words = z.array(z.string().trim().min(1).max(80));
 export const channels = ['consult', 'instant', 'signup', 'billing'] as const;
 export type Channel = (typeof channels)[number];
 export const channelNames: Record<Channel, string> = {

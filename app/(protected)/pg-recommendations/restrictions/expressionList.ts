@@ -11,7 +11,6 @@ import {
 export const lists = ['triggers', 'exceptions'] as const;
 export type List = (typeof lists)[number];
 export const names = { triggers: '등록 표현', exceptions: '예외 표현' };
-export const limit = 60;
 
 export function additions(q: QuestionDefinition, list: List, text: string) {
   const words = text
@@ -39,9 +38,6 @@ export function additions(q: QuestionDefinition, list: List, text: string) {
   }
   if (!added.length)
     return { error: '이미 등록된 표현이에요. 대소문자, 공백, 기호가 달라도 같은 표현으로 봐요.' } as const;
-  const room = limit - q[list].length;
-  if (added.length > room)
-    return { error: '최대 ' + limit + '개까지 등록할 수 있어요. 남은 자리는 ' + room + '개예요.' } as const;
   return { added, duplicates: words.length - added.length } as const;
 }
 

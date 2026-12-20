@@ -127,7 +127,26 @@ it('조회 권한으로는 두 목록을 모두 확인할 수 있고 편집할 �
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('빈 표현, 정규화 중복, 반대 목록과 필수 답변 충돌 및 길이·개수 초과를 한꺼번에 막는다', () => {
+it('등록 표현과 예외가 각각 60개를 넘어도 여러 태그를 추가하고 검색할 수 있다', () => {
+  const draft = draftFor();
+  const q = draft.rule.question!;
+  q.triggers = Array.from({ length: 60 }, (_, i) => '표현' + i);
+  q.exceptions = Array.from({ length: 60 }, (_, i) => '예외' + i);
+  mount(draft);
+  enter('새 등록 표현', 'chatroom, CHATROOM, 체띵, 쳇');
+  fireEvent.click(button('추가'));
+  expect(button('등록 표현 63')).toBeTruthy();
+  expect(screen.getByText('3개 추가 예정 · 중복 1개 제외')).toBeTruthy();
+  enter('표현 목록에서 찾기', 'CHATROOM');
+  expect(button('chatroom 삭제')).toBeTruthy();
+  fireEvent.click(button('예외 표현 60'));
+  enter('새 예외 표현', '쳇바퀴');
+  fireEvent.click(button('추가'));
+  expect(button('예외 표현 61')).toBeTruthy();
+  expect(screen.getByText('질문 없음')).toBeTruthy();
+});
+
+it('빈 표현, 정규화 중복, 반대 목록과 필수 답변 충돌 및 길이 초과를 막는다', () => {
   const chat = templates.chat;
   for (const value of [',\n', '정상, !!!', '가'.repeat(81)]) {
     expect(additions(chat, 'triggers', value).error).toContain('80자');
@@ -136,7 +155,6 @@ it('빈 표현, 정규화 중복, 반대 목록과 필수 답변 충돌 및 길�
   expect(additions(chat, 'triggers', '정상, 문의는채팅으로').error).toContain('예외 표현');
   expect(additions(chat, 'exceptions', '유료 채팅 이용권').error).toContain('필수 답변');
   const many = { ...chat, triggers: Array.from({ length: 59 }, (_, i) => '표현' + i) };
-  expect(additions(many, 'triggers', '신규, 신규2').error).toContain('남은 자리는 1개');
   expect(additions(many, 'triggers', '신규, 표-현1, 신규')).toEqual({ added: ['신규'], duplicates: 2 });
   expect(additions(many, 'triggers', '가'.repeat(80)).added).toHaveLength(1);
   expect(many.triggers).toHaveLength(59);
