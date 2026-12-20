@@ -40,6 +40,7 @@ beforeEach(async () => {
     CREATE TABLE pg_recommendation_product_category_order (
       category text PRIMARY KEY NOT NULL, sort_order integer NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
     );
+    CREATE TABLE pg_eligibility_policies (published jsonb NOT NULL);
     CREATE TABLE admin_audit_logs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL,
       entity_type text NOT NULL, entity_id uuid NOT NULL, payload_json jsonb,
@@ -52,6 +53,24 @@ beforeEach(async () => {
 const audits = async () => (await client.query<{ action: string; entity_type: string; payload_json: unknown }>('SELECT action, entity_type, payload_json FROM admin_audit_logs ORDER BY occurred_at, action')).rows;
 
 describe('판매 상품 관리', () => {
+  it('적용 중인 규칙이나 예약된 보기가 사용하는 상품은 이름 변경과 삭제를 막는다', async () => {
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const id = saved.id;
+    const rejected = { ok: false, error: 'ELIGIBILITY_IN_USE' };
+    for (const rule of [
+      { target: 'product', targetId: id, starts: '2020-01-01' },
+      { target: 'question', starts: '2099-01-01', question: { choices: [{ productId: id }] } },
+    ]) {
+      await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [JSON.stringify([rule])]);
+      expect(await savePgRecommendationProductAction(db, { ...input, id, name: '채팅' })).toEqual(rejected);
+      expect(await deletePgRecommendationProductAction(db, id)).toEqual(rejected);
+      await client.exec('TRUNCATE pg_eligibility_policies');
+    }
+    expect(await audits()).toHaveLength(1);
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [JSON.stringify([{ target: 'product', targetId: id, ends: '2020-01-01' }])]);
+    expect(await deletePgRecommendationProductAction(db, id)).toEqual({ok:true});
+  });
   it('상품을 만들고 고치며 공백·중복 검색어를 정리하고 감사를 남긴다', async () => {
     const created = await savePgRecommendationProductAction(db, { ...input, name: '  신선   식품 ', keywords: [' 농산물 ', '농산물', '과일'] });
     expect(created).toMatchObject({ ok: true });

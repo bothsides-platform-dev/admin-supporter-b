@@ -93,7 +93,8 @@ export const stateSchema = z.object({
   drafts: z.array(draftSchema).max(500),
   published: publishedSchema,
 });
-export type State = z.infer<typeof stateSchema>;
+// Projection only. A paused rule remains protected even if it has no published versions.
+export type State = z.infer<typeof stateSchema> & { pausedIds?: string[] };
 export function emptyState(): State {
   return { revision: 0, profile: profileSchema.parse({}), drafts: [], published: [] };
 }
@@ -229,6 +230,7 @@ export type PreviewCatalog = Catalog & {
   candidates: Record<string, string[]>;
   defaults: string[];
   partners: string[];
+  missingSignupDefaults?: string[];
   billing: string[];
   white: string[];
 };

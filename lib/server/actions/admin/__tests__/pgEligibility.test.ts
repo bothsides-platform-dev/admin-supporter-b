@@ -75,6 +75,85 @@ describe('PG사별 검수와 적용', () => {
     ]);
     expect(mocks.auth).toHaveBeenCalledWith('data.view');
   });
+  it('목록을 가져와도 PG사의 수신 상태와 출처, 담당자를 바꾸지 않고 자료별 출처를 초안에 기록한다', async () => {
+    const profile = {
+      ...emptyState().profile,
+      status: 'none' as const,
+      source: 'PG 확인',
+      owner: '영업팀',
+      scope: '상담',
+      received: kstDay(),
+    };
+    expect((await save(0, { op: 'profile', profile })).ok).toBe(true);
+    const material = {
+      title: '참고용',
+      source: '분류표',
+      owner: '운영팀',
+      scope: '가입',
+      received: kstDay(),
+    };
+    const result = await save(1, { op: 'import', text: '채팅', material });
+    expect(result).toMatchObject({
+      ok: true,
+      state: {
+        profile: { ...profile, materials: [expect.objectContaining(material)] },
+        drafts: [{ source: '분류표', owner: '운영팀' }],
+      },
+    });
+    expect(await save(1, { op: 'import', text: '다른 자료' })).toMatchObject({
+      ok: false,
+      latest: { revision: 2, drafts: [{ original: '채팅' }] },
+    });
+    expect(mocks.auth).toHaveBeenCalledWith('data.view');
+  });
+
+  it('미적용 초안만 사유와 감사 기록을 남겨 일괄 삭제한다. 적용 후 중지한 항목에는 허용하지 않는다', async () => {
+    const draft = readyDraft();
+    const id = draft.rule.id;
+    await save(0, { op: 'draft', draft });
+    await save(1, { op: 'publish', id });
+    const imported = await save(2, { op: 'import', text: '상품권\n품목 오류' });
+    if (!imported.ok) throw Error(imported.error);
+    const ids = imported.state.drafts.slice(1).map((d) => d.rule.id);
+    expect(await save(3, { op: 'discard', ids: [...ids, id] })).toMatchObject({ ok: false });
+    expect(await save(3, { op: 'pause', id })).toMatchObject({ ok: true });
+    expect(await save(4, { op: 'discard', ids: [id] })).toMatchObject({ ok: false });
+    expect(await save(4, { op: 'discard', ids: [...ids, randomUUID()] })).toMatchObject({ ok: false });
+    expect(
+      await editEligibility({ pgId, revision: 4, reason: ' ', change: { op: 'discard', ids } }),
+    ).toMatchObject({ ok: false });
+    expect(await save(4, { op: 'discard', ids })).toMatchObject({
+      ok: true,
+      state: { revision: 5, drafts: [{ rule: { id } }] },
+    });
+    const [record] = (
+      await db.query<{ payload_json: { removed: unknown[] } }>(
+        "select payload_json from admin_audit_logs where action='pg_eligibility.discard'",
+      )
+    ).rows;
+    expect(record.payload_json).toMatchObject({
+      reason: '검수 테스트',
+      removed: [{ original: '상품권' }, { original: '품목 오류' }],
+    });
+    expect((await listEligibility(pgId))?.rows.find((r) => r.id === pgId)?.state.pausedIds).toContain(id);
+  });
+
+  it('표기가 다른 기존 자료는 원문과 검수 결과를 유지하며 변경점을 이력에 남긴다', async () => {
+    const draft = readyDraft();
+    await save(0, { op: 'draft', draft });
+    const material = { title: '보완', source: '답변', owner: '운영팀', scope: '가입', received: kstDay() };
+    expect(await save(1, { op: 'import', text: '채-팅', material })).toMatchObject({
+      ok: true,
+      state: { drafts: [{ original: '채팅', review: 'block' }] },
+    });
+    const [record] = (
+      await db.query<{ payload_json: unknown }>(
+        "select payload_json from admin_audit_logs where action='pg_eligibility.import'",
+      )
+    ).rows;
+    expect(record.payload_json).toMatchObject({ spellingDifferences: ['채-팅'], added: [] });
+  });
+
   it('일부 회신과 중복 자료, 검수, 적용, 중지, 초안 복구를 PG별로 격리한다', async () => {
     const profile = {
       ...emptyState().profile,
@@ -138,7 +217,7 @@ describe('PG사별 검수와 적용', () => {
       editEligibility({ pgId: other, revision, change, reason: '자료 검토' });
     expect(await saveOther(0, { op: 'import', text: '채팅\n포인트(결제, 선불)', material })).toMatchObject({
       ok: true,
-      state: { profile: { status: 'partial' } },
+      state: { profile: { status: 'unknown' } },
     });
     expect(await saveOther(1, { op: 'import', text: '채팅\n포인트(결제, 선불)', material })).toMatchObject({
       ok: false,

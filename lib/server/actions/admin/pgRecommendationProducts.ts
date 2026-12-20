@@ -1,5 +1,6 @@
 'use server';
 
+import { isEligibilityReference, lockEligibilityCatalog } from './eligibility-references';
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -49,6 +50,7 @@ export async function savePgRecommendationProductAction(db: DB, input: z.input<t
 
   try {
     const result: SaveResult = await db.transaction(async (tx: DB) => {
+      if (inputId) await lockEligibilityCatalog(tx);
       const fieldsOf = {
         name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, examples: pgRecommendationProducts.examples,
         keywords: pgRecommendationProducts.keywords, groupId: pgRecommendationProducts.groupId, sortOrder: pgRecommendationProducts.sortOrder,
@@ -57,6 +59,8 @@ export async function savePgRecommendationProductAction(db: DB, input: z.input<t
         ? (await tx.select(fieldsOf).from(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, inputId)).limit(1))[0]
         : null;
       if (inputId && !before) return { ok: false, error: 'PRODUCT_NOT_FOUND' };
+      if (inputId && before.name !== values.name && await isEligibilityReference(tx, 'product', inputId))
+        return { ok: false, error: 'ELIGIBILITY_IN_USE' };
       if (values.groupId) {
         const [group] = await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, values.groupId));
         if (!group) return { ok: false, error: 'GROUP_NOT_FOUND' };
@@ -89,6 +93,9 @@ export async function deletePgRecommendationProductAction(db: DB, productId: str
   const session = await requireAdminPermission('recommendation.edit');
   if (!z.string().uuid().safeParse(productId).success) return { ok: false, error: 'INVALID_INPUT' };
   const result: Result = await db.transaction(async (tx: DB) => {
+    await lockEligibilityCatalog(tx);
+    if (await isEligibilityReference(tx, 'product', productId))
+      return { ok: false, error: 'ELIGIBILITY_IN_USE' };
     const [product] = await tx.delete(pgRecommendationProducts).where(eq(pgRecommendationProducts.id, productId))
       .returning({
         name: pgRecommendationProducts.name, category: pgRecommendationProducts.category, examples: pgRecommendationProducts.examples,

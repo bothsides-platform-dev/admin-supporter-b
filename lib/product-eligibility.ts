@@ -416,6 +416,49 @@ function hits(q: QuestionDefinition, text: string) {
   return { required, matched: required.length > 0 || q.triggers.some(has) };
 }
 
+// A suffix inside 사과 or 치과 is not evidence of a list. Keep examples inside
+// brackets and compact spellings such as A/S intact, including in direct links.
+function splitProductList(text: string, knownNames: Set<string>) {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (const match of text.matchAll(/[（(［\[【）)］\]】,，·+&/\n]|(?:와|과)(?=\s)|(?<=\s)및(?=\s)/gu)) {
+    const token = match[0];
+    if ('（(［[【'.includes(token)) {
+      depth++;
+      continue;
+    }
+    if ('）)］]】'.includes(token)) {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth) continue;
+    const i = match.index;
+    const left = text.slice(start, i).trim();
+    const right = text.slice(i + token.length).trim();
+    if (token === '/' && /(?:^|\s)a$/i.test(left) && /^s\b/i.test(right)) continue;
+    const particle = token === '와' || token === '과';
+    if (particle && /[가-힣]$/.test(left)) {
+      // A Hangul syllable with a final consonant takes 과, otherwise 와.
+      const hasFinal = (left.charCodeAt(left.length - 1) - 0xac00) % 28 !== 0;
+      if (hasFinal !== (token === '과')) continue;
+    }
+    const joined =
+      particle || ('/&+'.includes(token) && !/\s/.test(text[i - 1] ?? '') && !/\s/.test(text[i + 1] ?? ''));
+    if (joined) {
+      const named = (s: string) =>
+        knownNames.has(comparisonKey(s.replace(/\s*(?:판매|판매중|팝니다)$/, ''))) ||
+        hits(templates.chat, s).required.length > 0;
+      if (!named(left) && !named(right)) continue;
+    }
+    if (left) parts.push(left);
+    start = i + token.length;
+  }
+  const last = text.slice(start).trim();
+  if (last) parts.push(last);
+  return parts;
+}
+
 export type ProductAssessment = ProductCheck & {
   blocked: Block[];
   black: boolean;
@@ -561,17 +604,11 @@ export function assessProducts(
   for (const value of raw) if (!genericChat(value)) registerName(value);
   // A conjunction can name two different products even when the search UI
   // selected just one. Match complete segments, never arbitrary substrings.
+  const knownNames = new Set([...catalog.products, ...catalog.groups].map((p) => comparisonKey(p.name)));
   const registerSegments = (text: string) => {
     // Compound catalog names can themselves contain punctuation.
-    if (
-      catalog.products.some((p) => comparisonKey(p.name) === comparisonKey(text)) ||
-      catalog.groups.some((g) => comparisonKey(g.name) === comparisonKey(text))
-    )
-      return;
-    const segments = text
-      .split(/[,，·+&/\n]|(?:와|과|및)\s+/u)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (knownNames.has(comparisonKey(text))) return;
+    const segments = splitProductList(text, knownNames);
     if (segments.length < 2) return;
     for (const segment of segments) {
       const name = segment.replace(/\s*(?:판매|판매중|팝니다)$/, '').trim();
@@ -602,13 +639,36 @@ export function assessProducts(
     out.groupIds = [...explicitGroups];
     return out;
   }
-  const questions = new Map<string, { q: QuestionDefinition; required: Set<string> }>();
+  // Several PGs can share the same question while using different expressions.
+  // Retain only aliases actually present outside each definition's exceptions.
+  const questions = new Map<
+    string,
+    { q: QuestionDefinition; required: Set<string>; aliases: Map<string, Set<string>> }
+  >();
   const attach = (q: QuestionDefinition, force = false) => {
     const id = questionId(q, input);
     const found = raw.map((t) => hits(q, t));
     if (!force && !found.some((h) => h.matched)) return;
-    const item = questions.get(id) ?? { q, required: new Set<string>() };
+    const item = questions.get(id) ?? {
+      q,
+      required: new Set<string>(),
+      aliases: new Map<string, Set<string>>(),
+    };
     for (const hit of found) for (const c of hit.required) item.required.add(c);
+    for (const choice of q.choices) {
+      if (!choice.requiredBy?.length || choice.productId) continue;
+      const names = item.aliases.get(choice.id) ?? new Set<string>();
+      for (const word of choice.requiredBy) {
+        const key = comparisonKey(word);
+        if (!knownNames.has(key)) continue;
+        if (
+          (original && input.productOrigin === 'manual' && comparisonKey(original.name) === key) ||
+          raw.some((text) => includesWord(text, stripped(text, q.exceptions), word))
+        )
+          names.add(key);
+      }
+      item.aliases.set(choice.id, names);
+    }
     questions.set(id, item);
   };
   const applies = (rule: EligibilityRule) =>
@@ -686,7 +746,7 @@ export function assessProducts(
   const visited = new Set<string>();
   // Resolve only reachable questions. A direct answer may introduce another
   // product/question, never a free-standing choice supplied by the client.
-  for (const [key, { q, required }] of questions) {
+  for (const [key, { q, required, aliases }] of questions) {
     if (questions.size > questionLimit) {
       out.configurationError = true;
       return out;
@@ -746,13 +806,17 @@ export function assessProducts(
         raw.push(p.name);
         if (!p.groupId) unresolved.add(p.id);
       } else if (q.multi) {
-        const exact = catalog.products.find((p) =>
-          option.requiredBy?.some((w) => comparisonKey(p.name) === comparisonKey(w)),
-        );
-        if (exact) {
-          trackProduct(exact);
-          titles.add(exact.name);
-          if (!exact.groupId) unresolved.add(exact.id);
+        const matched = aliases.get(option.id);
+        if (matched?.size) {
+          for (const name of matched) {
+            const registered =
+              catalog.products.find((p) => comparisonKey(p.name) === name) ??
+              catalog.groups.find((g) => comparisonKey(g.name) === name);
+            if (registered) {
+              titles.add(registered.name);
+              if (!registerName(registered.name)) unresolved.add(registered.id);
+            }
+          }
         } else {
           titles.add(option.label);
           if (!registerName(option.label)) unresolved.add(option.id);

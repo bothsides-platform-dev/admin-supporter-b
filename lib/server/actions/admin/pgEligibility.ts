@@ -1,7 +1,8 @@
 'use server';
 
 import { randomUUID } from 'node:crypto';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
+import { lockEligibilityCatalog } from './eligibility-references';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
@@ -18,7 +19,7 @@ import {
   stateSchema,
   type State,
 } from '@/lib/eligibility-editor';
-import { eligibilityCatalog } from '@/lib/server/queries/admin/pgEligibility';
+import { eligibilityCatalog, pausedDrafts } from '@/lib/server/queries/admin/pgEligibility';
 import { actionDb } from '../auth/_shared';
 
 const changeSchema = z
@@ -37,16 +38,18 @@ const changeSchema = z
         .strict(),
       z.object({ op: z.literal('draft'), draft: draftSchema }).strict(),
       z.object({ op: z.literal('publish'), id: z.uuid() }).strict(),
+      z.object({ op: z.literal('discard'), ids: z.array(z.uuid()).min(1).max(500) }).strict(),
       z.object({ op: z.literal('pause'), id: z.uuid() }).strict(),
       z.object({ op: z.literal('restore'), historyId: z.uuid() }).strict(),
     ]),
   })
   .strict();
 export type EligibilityChange = z.input<typeof changeSchema>['change'];
-type Result = { ok: true; state: State; itemId?: string } | { ok: false; error: string };
+type Result = { ok: true; state: State; itemId?: string } | { ok: false; error: string; latest?: State };
 
 export async function editEligibility(raw: z.input<typeof changeSchema>): Promise<Result> {
   const session = await requireAdminPermission('recommendation.edit');
+  await requireAdminPermission('data.view');
   const parsed = changeSchema.safeParse(raw);
   if (!parsed.success)
     return {
@@ -60,7 +63,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
   const result = await actionDb().transaction(async (tx): Promise<Result> => {
     // Serialize publication of shared question versions so two administrators
     // cannot concurrently map the same required expression to different answers.
-    if (change.op === 'publish') await tx.execute(sql`select pg_advisory_xact_lock(7341,20261220)`);
+    if (change.op === 'publish') await lockEligibilityCatalog(tx);
     // Lock the parent even on the first insert. Two operators cannot both create v1.
     const [pg] = await tx
       .select({ id: workspaces.id })
@@ -73,12 +76,19 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
       .from(pgEligibilityPolicies)
       .where(eq(pgEligibilityPolicies.pgId, pgId))
       .for('update');
-    const before = row ? stateSchema.parse(row) : emptyState();
+    const before: State = row ? stateSchema.parse(row) : emptyState();
+    const paused = row ? (await pausedDrafts(tx, pgId)).get(pgId) : undefined;
+    before.pausedIds = [...(paused ?? [])].filter((id) => !before.published.some((r) => r.id === id));
     if (before.revision !== revision)
-      return { ok: false, error: '다른 관리자가 먼저 저장했어요. 새로고침 후 변경 내용을 확인해 주세요.' };
+      return {
+        ok: false,
+        latest: before,
+        error: '다른 관리자가 먼저 저장했어요. 달라진 내용을 확인해 주세요.',
+      };
     const state = structuredClone(before);
     state.revision++;
     let itemId: string | undefined;
+    let spellingDifferences: string[] = [];
     switch (change.op) {
       case 'profile':
         if (change.profile.received > kstDay())
@@ -91,7 +101,8 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
         state.profile = { ...change.profile, materials: before.profile.materials };
         break;
       case 'import': {
-        const { added } = importDiff(state.drafts, change.text);
+        const { added, changed } = importDiff(state.drafts, change.text);
+        spellingDifferences = changed;
         if (!added.length && !change.material) return { ok: false, error: '새로 추가할 항목이 없어요.' };
         if (change.material) {
           const material = change.material;
@@ -112,15 +123,13 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
             revision: state.revision,
             original: change.text,
           });
-          state.profile.source = material.source;
-          state.profile.scope = material.scope;
-          state.profile.owner = material.owner;
-          if (material.received > state.profile.received) state.profile.received = material.received;
-          if (state.profile.status !== 'received') state.profile.status = 'partial';
         }
         if (added.some((l) => l.length > 1000))
           return { ok: false, error: '항목 하나는 1,000자 이내로 적어 주세요.' };
-        state.drafts.push(...added.map((title) => newDraft(randomUUID(), title, state.profile)));
+        const source = change.material
+          ? { ...state.profile, source: change.material.source, owner: change.material.owner }
+          : state.profile;
+        state.drafts.push(...added.map((title) => newDraft(randomUUID(), title, source)));
         break;
       }
       case 'restore':
@@ -188,6 +197,19 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
           return [{ ...r, ends: r.ends && r.ends < last ? r.ends : last }];
         });
         state.published.push(draft.rule);
+        state.pausedIds = state.pausedIds?.filter((id) => id !== itemId);
+        break;
+      }
+      case 'discard': {
+        const ids = new Set(change.ids);
+        if (
+          ids.size !== change.ids.length ||
+          state.drafts.filter((d) => ids.has(d.rule.id)).length !== ids.size
+        )
+          return { ok: false, error: '삭제할 초안이 바뀌었어요. 목록을 다시 확인해 주세요.' };
+        if (state.published.some((r) => ids.has(r.id)) || state.pausedIds?.some((id) => ids.has(id)))
+          return { ok: false, error: '한 번이라도 적용하거나 예약한 항목은 삭제할 수 없어요.' };
+        state.drafts = state.drafts.filter((d) => !ids.has(d.rule.id));
         break;
       }
       case 'pause': {
@@ -195,6 +217,7 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
         if (!state.published.some((r) => r.id === itemId))
           return { ok: false, error: '이미 중지한 항목이에요.' };
         state.published = state.published.filter((r) => r.id !== itemId);
+        state.pausedIds = [...(state.pausedIds ?? []), change.id];
         break;
       }
     }
@@ -203,7 +226,13 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
         ok: false,
         error: '자료의 형식과 항목 수를 확인해 주세요. 한 PG사에 최대 500개까지 저장할 수 있어요.',
       };
-    const saved = { ...state, updatedAt: new Date() };
+    const saved = {
+      revision: state.revision,
+      profile: state.profile,
+      drafts: state.drafts,
+      published: state.published,
+      updatedAt: new Date(),
+    };
     if (row) await tx.update(pgEligibilityPolicies).set(saved).where(eq(pgEligibilityPolicies.pgId, pgId));
     else await tx.insert(pgEligibilityPolicies).values({ pgId, ...saved });
     const snapshot = (value: State) => ({
@@ -229,8 +258,12 @@ export async function editEligibility(raw: z.input<typeof changeSchema>): Promis
           ? {
               sourceText: change.text,
               material: change.material,
+              spellingDifferences,
               added: state.drafts.slice(before.drafts.length).map((d) => d.original),
             }
+          : {}),
+        ...(change.op === 'discard'
+          ? { removed: before.drafts.filter((d) => change.ids.includes(d.rule.id)) }
           : {}),
         ...(change.op === 'restore' ? { restoredFrom: change.historyId } : {}),
       },

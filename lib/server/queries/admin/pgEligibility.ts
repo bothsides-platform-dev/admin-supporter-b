@@ -19,6 +19,8 @@ import {
   type Revision,
 } from '@/lib/eligibility-editor';
 import { storedMatchingPolicySchema } from '@/lib/pg-matching-policy';
+import { signupPartnerKeys, billingPartnerKey } from '@/lib/product-routing';
+import { isTestWorkspaceName } from '@/lib/metrics/rules';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 
 export type EligibilityTx = Pick<DB, 'select'>;
@@ -52,20 +54,64 @@ export async function eligibilityCatalog(tx: EligibilityTx): Promise<PreviewCata
       .from(pgMatchingDefaults)
       .where(eq(pgMatchingDefaults.id, 'default')),
     tx
-      .select({ id: workspaces.id, key: workspaces.canonicalPgKey })
+      .select({
+        id: workspaces.id,
+        key: workspaces.canonicalPgKey,
+        status: workspaces.status,
+        name: workspaces.name,
+      })
       .from(workspaces)
       .where(eq(workspaces.type, 'pg')),
   ]);
+  const defaults = fallback?.policy.risk === 'gray' ? candidates(fallback.policy) : [];
   return {
     products,
     groups: groups.map(({ id, name, policy }) => ({ id, name, black: policy?.risk === 'black' })),
     candidates: Object.fromEntries(groups.map((g) => [g.id, candidates(g.policy)])),
-    defaults: fallback?.policy.risk === 'gray' ? candidates(fallback.policy) : [],
-    billing: partners.filter((p) => p.key === 'tosspayments').map((p) => p.id),
+    defaults,
+    missingSignupDefaults: signupPartnerKeys
+      .filter(
+        (key) =>
+          !partners.some(
+            (p) =>
+              p.key === key &&
+              p.status === 'active' &&
+              !isTestWorkspaceName(p.name) &&
+              defaults.includes(p.id),
+          ),
+      )
+      .map((key) => partners.find((p) => p.key === key)?.name ?? key),
+    billing: partners.filter((p) => p.key === billingPartnerKey).map((p) => p.id),
     white: groups.filter((g) => g.policy?.risk === 'white').map((g) => g.id),
-    partners: partners.filter((p) => p.key === 'tosspayments' || p.key === 'kcp').map((p) => p.id),
+    partners: partners.filter((p) => signupPartnerKeys.some((key) => key === p.key)).map((p) => p.id),
   };
 }
+// Return only lifecycle flags. The actor, reason and snapshots stay behind audit.view.
+// A paused rule may subsequently have been republished. Its published version takes precedence.
+export async function pausedDrafts(tx: EligibilityTx, pgId?: string) {
+  const events = await tx
+    .select({
+      pgId: adminAuditLogs.entityId,
+      ruleId: sql<string | null>`${adminAuditLogs.payloadJson} #>> '{after,draft,rule,id}'`,
+    })
+    .from(adminAuditLogs)
+    .where(
+      and(
+        eq(adminAuditLogs.entityType, 'pg_eligibility'),
+        eq(adminAuditLogs.action, 'pg_eligibility.pause'),
+        pgId ? eq(adminAuditLogs.entityId, pgId) : undefined,
+      ),
+    );
+  const ids = new Map<string, Set<string>>();
+  for (const event of events) {
+    if (!event.ruleId) continue;
+    const group = ids.get(event.pgId) ?? new Set<string>();
+    group.add(event.ruleId);
+    ids.set(event.pgId, group);
+  }
+  return ids;
+}
+
 export async function listEligibility(
   selectedPgId?: string,
 ): Promise<{ rows: PgRow[]; catalog: PreviewCatalog } | null> {
@@ -92,12 +138,21 @@ export async function listEligibility(
       .leftJoin(pgEligibilityPolicies, eq(pgEligibilityPolicies.pgId, workspaces.id))
       .where(eq(workspaces.type, 'pg'))
       .orderBy(asc(workspaces.name));
+    const paused = await pausedDrafts(db, selectedPgId);
     return {
       rows: data.map(({ id, name, status, ...policy }) => ({
         id,
         name,
         status,
-        state: policy.revision !== null ? stateSchema.parse(policy) : emptyState(),
+        state:
+          policy.revision !== null
+            ? {
+                ...stateSchema.parse(policy),
+                pausedIds: [...(paused.get(id) ?? [])].filter(
+                  (ruleId) => !policy.published?.some((r) => r.id === ruleId),
+                ),
+              }
+            : emptyState(),
       })),
       catalog: await eligibilityCatalog(db),
     };

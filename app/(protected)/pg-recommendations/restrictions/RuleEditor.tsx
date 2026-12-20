@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { EligibilityChange } from '@/lib/server/actions/admin/pgEligibility';
 import {
   channelNames,
@@ -15,6 +15,7 @@ import {
   type QuestionDefinition,
 } from '@/lib/product-eligibility';
 import {
+  draftSchema,
   newDraft,
   releaseProblem,
   reviewLabels,
@@ -22,6 +23,7 @@ import {
   type PgRow,
   type PreviewCatalog,
 } from '@/lib/eligibility-editor';
+import { RuleSummary, ruleStatus } from './RuleSummary';
 import { Preview } from './Preview';
 import { box, primary, secondary, section } from './styles';
 
@@ -41,6 +43,7 @@ type Props = {
   draft: Draft;
   saved: boolean;
   disabled: boolean;
+  readOnly: boolean;
   pgId: string;
   rows: PgRow[];
   catalog: PreviewCatalog;
@@ -300,23 +303,48 @@ function QuestionFields({
   );
 }
 
-export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }: Props) {
-  const [d, set] = useState(draft);
+export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled, readOnly }: Props) {
+  const [working, set] = useState<Draft>();
+  const d = working ?? draft;
+  const byTarget = useRef<
+    Partial<Record<EligibilityRule['target'], Pick<EligibilityRule, 'targetId' | 'question' | 'disallow'>>>
+  >({});
+  const [publishReason, setPublishReason] = useState('');
+  const [pauseReason, setPauseReason] = useState('');
   const [reason, explain] = useState('');
   const [templateKey, reset] = useState(0);
   const rule = d.rule;
   const pg = rows.find((r) => r.id === pgId)!;
-  const live = pg.state.published.find((r) => r.id === rule.id && effective(r, kstDay()));
   const published = pg.state.published.filter((r) => r.id === rule.id);
   const dirty = JSON.stringify(draft) !== JSON.stringify(d);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const unsaved = dirty || !!(reason.trim() || publishReason.trim() || pauseReason.trim());
+  const applied = published.find((p) => p.revision === rule.revision);
+  const missing = [
+    !rule.title.trim() && '항목 이름',
+    !d.original.trim() && '전달받은 원문',
+    !rule.starts && '시작일',
+    !reason.trim() && '변경 사유',
+  ].filter(Boolean);
+  const valid = draftSchema.safeParse(d);
+  const saveIssue = missing.length
+    ? '초안 저장에 필요한 항목 · ' + missing.join(', ')
+    : !valid.success
+      ? '날짜와 질문, 보기, 예문의 입력 형식을 확인해 주세요.'
+      : saved && !dirty
+        ? '저장한 초안과 같아요.'
+        : undefined;
   const related = rows.filter((r) => r.id !== pgId).flatMap((r) => r.state.published);
-  const problem = releaseProblem(d, catalog, pgId, pg.state.published, related);
+  const problem =
+    !saved || dirty
+      ? '수정한 내용을 초안으로 저장한 뒤 적용해 주세요.'
+      : applied
+        ? applied.starts > kstDay()
+          ? '이미 예약한 판본이에요.'
+          : '이미 적용한 판본이에요.'
+        : pg.state.profile.status === 'none'
+          ? '자료 상태가 불가 항목 없음으로 기록돼 있어요. 수신 상태를 먼저 확인해 주세요.'
+          : (releaseProblem(d, catalog, pgId, pg.state.published, related) ??
+            (!publishReason.trim() ? '적용 사유를 적어 주세요.' : undefined));
   const reusable = rows.flatMap((r) =>
     r.state.published
       .filter((p) => p.question && effective(p, kstDay()))
@@ -351,7 +379,8 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
   };
   return (
     <fieldset
-      data-unsaved-rule={dirty ? 'true' : undefined}
+      data-unsaved-rule={unsaved ? 'true' : undefined}
+      data-pending-edit={unsaved ? 'rule' : undefined}
       className="min-w-0 space-y-4"
       disabled={disabled}
     >
@@ -362,28 +391,15 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
             적용 전후 확인으로 이동
           </a>
         </div>
-        {live && (
-          <div className="space-y-1 rounded bg-surface-container-low p-3">
-            <p>
-              현재 적용 중 · 판본 {live.revision} · {live.channels.map((c) => channelNames[c]).join(', ')}
-            </p>
-            {live.question && (
-              <p>
-                제외할 답 ·{' '}
-                {live.question.choices
-                  .filter((c) => live.disallow.includes(c.id))
-                  .map((c) => c.label)
-                  .join(', ')}
-              </p>
-            )}
-            <p>
-              {live.starts}부터 {live.ends ? live.ends + '까지' : '별도 중지 시까지'}
-            </p>
+        {published.map((version) => (
+          <div key={version.revision} className="rounded bg-surface-container-low p-3">
+            <RuleSummary rule={version} catalog={catalog} published />
           </div>
-        )}
+        ))}
+        {pg.state.pausedIds?.includes(rule.id) && <p>적용 중지 · 다시 적용하려면 검수 후 적용해 주세요.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <label>
-            관리할 항목 이름
+            관리할 항목 이름 (필수)
             <input
               className={box}
               maxLength={120}
@@ -445,6 +461,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
               className={['original', 'source', 'note', 'conflict'].includes(key) ? 'sm:col-span-2' : ''}
             >
               {labels[key]}
+              {key === 'original' && ' (필수)'}
               {['original', 'note', 'conflict'].includes(key) ? (
                 <textarea
                   className={box}
@@ -485,7 +502,7 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
         <h3 className="font-semibold">적용 범위</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <label>
-            시작일
+            시작일 (필수)
             <input
               className={box}
               type="date"
@@ -534,15 +551,25 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
             value={rule.target}
             onChange={(e) => {
               const target = e.target.value as EligibilityRule['target'];
+              byTarget.current[rule.target] = {
+                targetId: rule.targetId,
+                question: rule.question,
+                disallow: rule.disallow,
+              };
+              const suggested = newDraft(rule.id, rule.title, pg.state.profile).rule;
+              reset((n) => n + 1);
               changeRule({
                 target,
                 targetId: undefined,
-                ...(target === 'question'
-                  ? {
-                      question: rule.question ?? templates.chat,
-                      disallow: rule.question ? rule.disallow : ['paid'],
-                    }
-                  : { question: undefined, disallow: [] }),
+                question: undefined,
+                disallow: [],
+                ...(byTarget.current[target] ??
+                  (target === 'question'
+                    ? {
+                        question: suggested.question,
+                        disallow: suggested.disallow,
+                      }
+                    : {})),
               });
             }}
           >
@@ -647,53 +674,103 @@ export function RuleEditor({ draft, saved, pgId, rows, catalog, save, disabled }
           />
         ))}
       </div>
-      {!disabled && (
-        <div className={section}>
-          <p role="status">
-            {problem ??
-              (dirty || !saved
-                ? '먼저 초안을 저장한 뒤 적용해 주세요.'
-                : '불가 예문과 정상 예문을 확인했어요.')}
-          </p>
-          <label className="block">
-            변경 사유
-            <input className={box} value={reason} maxLength={500} onChange={(e) => explain(e.target.value)} />
-          </label>
-          <div className="flex flex-wrap justify-end gap-2">
-            {published.length > 0 && (
+      {!readOnly && (
+        <>
+          <div className="grid gap-4 md:grid-cols-2">
+            <section className={section}>
+              <h3 className="font-semibold">초안 저장</h3>
+              <label className="block">
+                초안 변경 사유 (필수)
+                <input
+                  className={box}
+                  value={reason}
+                  maxLength={500}
+                  onChange={(e) => explain(e.target.value)}
+                />
+              </label>
+              <p role="status" id="save-rule-hint">
+                {saveIssue ?? '저장한 초안은 검수 후 적용해야 추천에 반영돼요.'}
+              </p>
               <button
-                className={secondary + ' text-error'}
                 type="button"
-                disabled={!reason.trim() || dirty}
-                onClick={() => save({ op: 'pause', id: rule.id }, reason)}
+                disabled={!!saveIssue}
+                aria-describedby="save-rule-hint"
+                className={secondary}
+                onClick={() => save({ op: 'draft', draft: d }, reason)}
+              >
+                초안을 저장해요
+              </button>
+            </section>
+            <section className={section}>
+              <h3 className="font-semibold">구매사에 적용</h3>
+              <label className="block">
+                적용 사유 (필수)
+                <input
+                  className={box}
+                  value={publishReason}
+                  maxLength={500}
+                  onChange={(e) => setPublishReason(e.target.value)}
+                />
+              </label>
+              <p role="status" id="apply-rule-hint">
+                {problem ??
+                  (rule.starts > kstDay()
+                    ? rule.starts + '부터 적용할 수 있어요.'
+                    : '예문 검사를 통과했어요. 지금 적용할 수 있어요.')}
+              </p>
+              <button
+                type="button"
+                className={primary}
+                disabled={!!problem}
+                aria-describedby="apply-rule-hint"
+                onClick={() => save({ op: 'publish', id: rule.id }, publishReason)}
+              >
+                검수를 마치고 적용해요
+              </button>
+            </section>
+          </div>
+          {published.some((r) => ruleStatus(r) !== '기간 종료') && (
+            <section className={section}>
+              <h3 className="font-semibold">적용 중지</h3>
+              <p id="pause-rule-hint">
+                현재 적용 중인 판본과 예약을 함께 중지해요.{' '}
+                {dirty
+                  ? '수정한 초안을 먼저 저장해 주세요.'
+                  : !pauseReason.trim()
+                    ? '중지 사유를 적어 주세요.'
+                    : ''}
+              </p>
+              <label className="block">
+                중지 사유 (필수)
+                <input
+                  className={box}
+                  value={pauseReason}
+                  maxLength={500}
+                  onChange={(e) => setPauseReason(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className={secondary + ' text-error'}
+                disabled={!pauseReason.trim() || dirty}
+                aria-describedby="pause-rule-hint"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      pg.name +
+                        '의 ‘' +
+                        (published[0]?.title ?? rule.title) +
+                        '’ 적용과 예약을 모두 중지할까요? 지금부터 추천과 신청 경로가 달라질 수 있어요.',
+                    )
+                  )
+                    save({ op: 'pause', id: rule.id }, pauseReason);
+                }}
               >
                 적용을 중지해요
               </button>
-            )}
-            <button
-              type="button"
-              disabled={!reason.trim() || !d.original.trim() || !rule.title.trim()}
-              className={secondary}
-              onClick={() => save({ op: 'draft', draft: d }, reason)}
-            >
-              초안을 저장해요
-            </button>
-            <button
-              type="button"
-              className={primary}
-              disabled={
-                !saved ||
-                dirty ||
-                !!problem ||
-                !reason.trim() ||
-                published.some((p) => p.revision === rule.revision)
-              }
-              onClick={() => save({ op: 'publish', id: rule.id }, reason)}
-            >
-              검수를 마치고 적용해요
-            </button>
-          </div>
-        </div>
+            </section>
+          )}
+        </>
       )}
     </fieldset>
   );

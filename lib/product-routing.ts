@@ -11,6 +11,10 @@ import {
   type ProductFacts,
 } from './product-eligibility';
 
+// Keep the admin preview and the buyer's server-side destination registry in sync.
+export const signupPartnerKeys = ['tosspayments', 'kcp'] as const;
+export const billingPartnerKey = 'tosspayments';
+
 export type ProductPurpose = Channel | 'entry';
 export type RoutingCatalog = Catalog & {
   candidates: Record<string, string[]>;

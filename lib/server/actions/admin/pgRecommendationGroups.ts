@@ -1,6 +1,7 @@
 'use server';
 
 import { MCC_INDUSTRIES, MCC_VERSION } from '@/lib/mcc-catalog';
+import { isEligibilityReference, lockEligibilityCatalog } from './eligibility-references';
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -33,6 +34,7 @@ export async function savePgRecommendationGroupAction(
 
   try {
     const result: SaveResult = await db.transaction(async (tx: DB) => {
+      if (inputId) await lockEligibilityCatalog(tx);
       const pgRows = pgWorkspaceIds.length > 0
         ? await tx.select({ id: workspaces.id, type: workspaces.type })
           .from(workspaces).where(inArray(workspaces.id, pgWorkspaceIds))
@@ -46,6 +48,8 @@ export async function savePgRecommendationGroupAction(
           .from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, inputId)).limit(1))[0]
         : null;
       if (inputId && !before) return { ok: false, error: 'GROUP_NOT_FOUND' };
+      if (inputId && before.name !== name && await isEligibilityReference(tx, 'industry', inputId))
+        return { ok: false, error: 'ELIGIBILITY_IN_USE' };
 
       const id = inputId ?? randomUUID();
       const beforeMembers = inputId
@@ -98,6 +102,9 @@ export async function deletePgRecommendationGroupAction(db: DB, groupId: string)
   if (!z.string().uuid().safeParse(groupId).success) return { ok: false, error: 'INVALID_INPUT' };
 
   const result: DeleteResult = await db.transaction(async (tx: DB) => {
+    await lockEligibilityCatalog(tx);
+    if (await isEligibilityReference(tx, 'industry', groupId))
+      return { ok: false, error: 'ELIGIBILITY_IN_USE' };
     // 삭제하면 소속 판매 상품의 연결이 끊긴다(ON DELETE SET NULL). 어떤 상품이었는지 감사 기록에 남긴다.
     // 업종 행을 먼저 잠가, 읽은 상품 목록과 실제로 끊기는 연결이 어긋나지 않게 한다.
     await tx.select({ id: pgRecommendationGroups.id }).from(pgRecommendationGroups).where(eq(pgRecommendationGroups.id, groupId)).for('update');
