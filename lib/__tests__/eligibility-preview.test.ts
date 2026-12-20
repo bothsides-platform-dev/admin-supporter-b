@@ -64,6 +64,36 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       '후보 유지',
     );
   });
+  it('안내가 끝난 문장과 뒤에 실제 판매 품목이 이어지는 문장을 구분한다', () => {
+    const notices = [
+      '배송은 2~3일 소요',
+      '배송은 2~3일 소요됩니다',
+      '무료 배송 이벤트 중',
+      '전국 무료 배송',
+      '주문은 홈페이지에서 받습니다',
+      '주문은 전화로만 받습니다',
+      '상담은 채팅으로 진행',
+      '술은 판매하지 않고 있어요',
+    ];
+    for (const note of notices) {
+      const result = preview([], { mainProducts: '의류, ' + note });
+      expect(result.questions).toEqual([]);
+      expect(result.channels).toEqual(preview([], { mainProducts: '의류' }).channels);
+      expect(result.channels.signup).toBe('후보 유지');
+    }
+    for (const name of [
+      '배송은 택배로 하는 꽃',
+      '무료 배송 이벤트 대행',
+      '주문은 홈페이지에서 받는 꽃다발',
+      '주문은 전화로만 받는 수제 가구',
+      '상담은 채팅으로 진행하는 학습지',
+      '전국 무료 배송 케이크',
+    ]) {
+      const result = preview([], { mainProducts: '의류, ' + name });
+      expect(result.channels.signup).toBe('상담만 가능');
+      expect(result.channels.billing).toBe('상담만 가능');
+    }
+  });
   it('최초 즉시 견적과 선택한 PG의 기존 견적 재확인을 구분한다', () => {
     const otherRule: EligibilityRule = {
       ...rule,

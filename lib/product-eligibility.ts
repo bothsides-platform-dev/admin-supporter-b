@@ -468,17 +468,23 @@ function contactNote(name: string) {
   const key = comparisonKey(label);
   if (label !== text && (!key || key === '상담센터' || !key.replace(contactChannel, ''))) return true;
   const via = key.replace(/^주문은/u, '');
-  const tail = via.replace(contactChannel, '');
+  // Only a complete ordering instruction is a notice. A trailing item
+  // such as ‘주문은 전화로만 받는 수제 가구’ is still a sale.
+  const tail = via.startsWith('홈페이지에서')
+    ? via.slice('홈페이지에서'.length)
+    : via.replace(contactChannel, '');
   if (via !== tail) {
     if (via !== key && !tail) return true;
-    if (/^(?:가능(?:합니다|해요)?|(?:주문을?)?받(?:습니다|아요|음|고있(?:습니다|어요)))$/u.test(tail))
+    if (/^(?:가능(?:합니다|해요)?|만?(?:주문을?)?받(?:습니다|아요|음|고있(?:습니다|어요)))$/u.test(tail))
       return true;
   }
   const head = key
     .replace(/^(?:가격|별도|도매|대량(?:구매|주문|(?=문의|상담))|무료|24시간)/u, '')
     .replace(contactChannel, '');
   if (!contactLabel.test(head)) return false;
-  const rest = head.replace(contactLabel, '').replace(contactChannel, '');
+  const instruction = head.replace(contactLabel, '');
+  const rest = instruction.replace(contactChannel, '');
+  if (rest !== instruction && /^진행(?:해요|합니다|됩니다|중)?$/u.test(rest)) return true;
   // Hours of operation differ from a billable duration such as 상담 60분.
   if (/^시간(?:\d{1,2}시부터\d{1,2}시(?:까지)?|\d{8})$/u.test(rest)) return true;
   const ending = rest.replace(/^24시간/u, '').replace(/^후(?:결제|진행|구매|견적)(?=가능|$)/u, '');
@@ -514,8 +520,10 @@ function contactSubject(name: string, restricted: Set<string>, knownNames: Set<s
 const salesSuffix = /\s*(?:판매|판매중|팝니다)$/;
 // Match a whole notice, never a prefix of a sale such as '무료 배송 케이크'.
 const offerNotice =
-  /^(?:무료(?:추첨|증정|배송)(?:행사|이벤트)?|배송은(?:무료|착불|택배로?|\d+일(?:이내)?))(?:입니다|이에요|예요)?$/u;
-const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다)?$|판매안함$/u;
+  /^(?:무료(?:추첨|증정)|(?:전국)?무료배송)(?:(?:행사|이벤트)(?:중|진행중)?)?(?:입니다|이에요|예요)?$/u;
+const deliveryNotice =
+  /^배송은(?:무료|착불|택배로?|\d+일(?:이내)?(?:소요(?:됩니다|돼요)?)?)(?:입니다|이에요|예요)?$/u;
+const noSale = /(?:판매하지않|채팅은제공하지않)(?:습니다|아요|음|는다|고있(?:어요|습니다))?$|판매안함$/u;
 
 // Treat punctuation inside a price, abbreviation or compound as part of the
 // name. For a weak separator, look at its two neighbours, not the entire tail.
@@ -1017,7 +1025,8 @@ export function assessProducts(
         }
         // Chat exceptions only suppress the chat question. A whole contact
         // instruction can be omitted, but 'ChatGPT 이용권' is still a sale.
-        if (!describesSale(name) || offerNotice.test(key) || noSale.test(key)) continue;
+        if (!describesSale(name) || offerNotice.test(key) || deliveryNotice.test(key) || noSale.test(key))
+          continue;
       }
       if (segments.length < 2 || !meaningful(name) || genericChat(name) || hits(templates.chat, name).matched)
         continue;
@@ -1244,8 +1253,20 @@ export function assessProducts(
           invalid.set(key, repeat);
           continue;
         }
-        if (hits(q, detail).matched) {
-          invalid.set(key, '앞에서 확인한 항목은 빼고 다른 상품이나 서비스의 이름만 적어 주세요.');
+        const repeated = hits(q, detail);
+        if (repeated.matched) {
+          const choice = q.choices.find(
+            (c) => !c.detail && repeated.required.includes(c.id) && !ids.has(c.id),
+          );
+          invalid.set(
+            key,
+            choice
+              ? '‘' +
+                  choice.label +
+                  '’ 보기를 골라 주세요.' +
+                  (q.multi ? ' 다른 상품이 없다면 ‘' + option.label + '’ 선택을 해제해 주세요.' : '')
+              : '앞에서 확인한 항목은 빼고 다른 상품이나 서비스의 이름만 적어 주세요.',
+          );
           continue;
         }
         raw.push(detail);
