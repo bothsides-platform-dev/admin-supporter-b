@@ -18,6 +18,13 @@ export async function hasEligibilityReferences(
   const productIds = new Set(products);
   const industryIds = new Set(industries.filter((id) => id !== null));
   if (!productIds.size && !industryIds.size) return false;
+  // The admin can ship before the buyer migration. Only a missing table means
+  // there are no references. A failed read must still abort the edit.
+  const [table] = await tx
+    .select({ missing: sql<boolean>`policy_table.oid is null` })
+    .from(sql`pg_catalog.to_regclass('pg_eligibility_policies') as policy_table(oid)`);
+  if (table?.missing === true) return false;
+
   const today = kstDay();
   const policies = await tx.select({ rules: pgEligibilityPolicies.published }).from(pgEligibilityPolicies);
   return policies.some(({ rules }) =>

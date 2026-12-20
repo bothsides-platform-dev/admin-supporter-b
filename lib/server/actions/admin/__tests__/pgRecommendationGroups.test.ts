@@ -61,6 +61,20 @@ beforeEach(async () => {
 });
 
 describe('PG 추천 업종 관리', () => {
+  it('입점 정책 테이블 생성 전까지 기존 업종을 편집하고 생성 직후부터 참조를 보호한다', async () => {
+    await client.exec('DROP TABLE pg_eligibility_policies');
+    const input = { name: '쇼핑', sortOrder: 1, pgWorkspaceIds: [PG_A] };
+    const saved = await savePgRecommendationGroupAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const { id } = saved;
+    expect(await savePgRecommendationGroupAction(db, { ...input, id, name: '교육' })).toEqual({ ok: true, id });
+    await client.exec('CREATE TABLE pg_eligibility_policies (published jsonb NOT NULL)');
+    await client.query('INSERT INTO pg_eligibility_policies VALUES ($1::jsonb)', [
+      JSON.stringify([{ target: 'industry', targetId: id }]),
+    ]);
+    expect(await deletePgRecommendationGroupAction(db, id)).toEqual({ ok: false, error: 'ELIGIBILITY_IN_USE' });
+  });
+
   it('입점 제한에서 사용하는 업종은 중지한 뒤에만 변경하거나 지운다', async () => {
     const input = {name:'쇼핑', sortOrder:1, pgWorkspaceIds:[PG_A]};
     const saved=await savePgRecommendationGroupAction(db, input);

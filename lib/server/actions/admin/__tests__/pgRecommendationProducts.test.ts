@@ -53,6 +53,26 @@ beforeEach(async () => {
 const audits = async () => (await client.query<{ action: string; entity_type: string; payload_json: unknown }>('SELECT action, entity_type, payload_json FROM admin_audit_logs ORDER BY occurred_at, action')).rows;
 
 describe('판매 상품 관리', () => {
+  it('입점 정책 테이블 생성 전에도 상품을 등록하고 이름과 업종을 바꾸고 삭제한다', async () => {
+    await client.exec('DROP TABLE pg_eligibility_policies');
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    const { id } = saved;
+    expect(await savePgRecommendationProductAction(db, { ...input, id, name: '채소' })).toEqual({ ok: true, id });
+    expect(await setPgRecommendationGroupProductsAction(db, { groupId: BOOK, productIds: [id] })).toEqual({ ok: true });
+    expect(await deletePgRecommendationProductAction(db, id)).toEqual({ ok: true });
+    expect(await audits()).toHaveLength(4);
+  });
+
+  it('정책 테이블이 존재하지만 게시 정보를 읽을 수 없으면 상품 변경을 취소한다', async () => {
+    const saved = await savePgRecommendationProductAction(db, input);
+    if (!saved.ok) throw Error(saved.error);
+    await client.exec('ALTER TABLE pg_eligibility_policies RENAME COLUMN published TO unavailable');
+    await expect(deletePgRecommendationProductAction(db, saved.id)).rejects.toThrow();
+    expect(await listPgRecommendationProducts(db)).toMatchObject([{ id: saved.id }]);
+    expect(await audits()).toHaveLength(1);
+  });
+
   it('적용 중인 규칙이나 예약된 보기가 사용하는 상품은 이름 변경과 삭제를 막는다', async () => {
     const saved = await savePgRecommendationProductAction(db, input);
     if (!saved.ok) throw Error(saved.error);
