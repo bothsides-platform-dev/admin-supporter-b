@@ -39,6 +39,26 @@ const preview = (rules: EligibilityRule[], facts: ProductFacts = { mainProducts:
   previewRoutes({ rows, catalog, pgId, day: '2026-12-20', facts, policies: [{ pgId, rules }] });
 
 describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () => {
+  it('자동 선택한 제한 상품을 부정하고 확인된 다른 상품이 없으면 기본 상담만 남긴다', () => {
+    const sample = (productAnswers?: ProductFacts['productAnswers']) =>
+      previewRoutes({
+        rows,
+        pgId,
+        day: '2026-12-20',
+        policies: [{ pgId, rules: [rule] }],
+        facts: { mainProducts: '떡 문의', productId, productOrigin: 'auto', productAnswers },
+        catalog: { ...catalog, products: [{ id: productId, name: '떡', groupId }] },
+      });
+    const [q] = sample().questions;
+    const denied = sample([{ questionId: q.id, choices: [{ id: 'no' }] }]);
+    expect(denied.entry).toBe('기본 후보 가 결제, 나 결제 · 상담만 가능');
+    expect(denied.channels).toEqual({
+      consult: '후보 유지',
+      instant: '상담만 가능',
+      signup: '상담만 가능',
+      billing: '상담만 가능',
+    });
+  });
   it('후보가 소진되면 활성 기본 후보만 남고 특정 PG 직접 신청은 제외된다', () => {
     const before = preview([]);
     expect(before.entry).toBe('업종 후보 가 결제');
@@ -76,6 +96,8 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     for (const text of [
       '의류ㆍ술',
       '의류・제한 업종',
+      '닭강정과 제한 업종',
+      '약과 제한 업종',
       '치약과 술',
       '의류•술',
       '의류‧술',
@@ -97,6 +119,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
     for (const note of [
       '상담은 전화로',
       '문의 바랍니다',
+      '상담 후 결제 가능',
       '상담 후 결제',
       '카톡 문의',
       '상담 24시간',
@@ -109,6 +132,7 @@ describe('어드민에서 확인한 신규 계약 경로와 원본 자료', () =
       '상담 1회권',
       '상담 60분',
       '상담 시간권',
+      '대량 문자 상담',
       '상담 플랫폼',
       '전화상담 대행',
       '문의 게시판 솔루션',
