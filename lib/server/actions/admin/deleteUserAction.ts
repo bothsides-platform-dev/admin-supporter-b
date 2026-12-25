@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation';
 import { users, adminAuditLogs, workspaceInvitations, bidQuoteTemplates } from '@/lib/db/schema';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
-import { USER_LINKED_RECORDS } from '@/lib/server/queries/admin/deletion-impact';
+import { userPreservedRecords } from '@/lib/server/queries/admin/deletion-impact';
+import { refuseIfPreserved, refuseIfReferenced } from './deletion-guard';
 import type { ActionState } from '@/lib/action-state';
 import { safeListReturnTo } from '@/lib/admin-return-to';
 
@@ -24,11 +25,8 @@ export async function deleteUserAction(userId: string, confirmationName: string,
     if (userRow.name !== confirmationName) return { status: 'error', message: '확인 이름이 현재 회원 이름과 다릅니다.' };
     // These records belong to other users/workspaces too. Erasing them to remove an
     // account would destroy transaction and communication history.
-    for (const { kind, table, column } of USER_LINKED_RECORDS) {
-      if (kind !== 'blocked') continue;
-      const existing = await tx.select({ id: column }).from(table).where(eq(column, userId)).limit(1);
-      if (existing.length) return { status: 'error', message: '이 회원과 연결된 보존 대상 업무 기록이 있어 삭제할 수 없습니다.' };
-    }
+    const refused = await refuseIfPreserved(tx, userPreservedRecords(userId));
+    if (refused) return refused;
 
     await tx.insert(adminAuditLogs).values({
       actor: session.adminId,
@@ -59,7 +57,7 @@ export async function deleteUserAction(userId: string, confirmationName: string,
     // 유저 삭제 (workspace_members, notifications 등 cascade FK는 DB가 처리)
     await tx.delete(users).where(eq(users.id, userId));
     return null;
-  });
+  }).catch(refuseIfReferenced);
 
   if (result) return result;
   redirect(safeListReturnTo(returnTo, '/users'));

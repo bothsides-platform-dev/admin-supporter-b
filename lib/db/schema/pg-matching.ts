@@ -18,4 +18,6 @@ export const pgMatchingPolicies = pgTable('pg_matching_policies', {
 // Read-side reference to the consultation round owned by bidit.
 export const rfpPgReviews = pgTable('rfp_pg_reviews', {
   id: uuid('id').primaryKey(),
+  rfpId: uuid('rfp_id'),
+  pgWorkspaceId: uuid('pg_ws_id'),
 });

@@ -27,7 +27,7 @@ beforeEach(async () => {
     CREATE TABLE admin_audit_logs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor text NOT NULL, action text NOT NULL, entity_type text NOT NULL, entity_id uuid NOT NULL, payload_json jsonb, occurred_at timestamptz DEFAULT now());
     CREATE TABLE users (id uuid PRIMARY KEY, email text NOT NULL, name text NOT NULL);
     CREATE TABLE biz_profiles (grade_confirmed_by uuid);
-    CREATE TABLE rfps (id uuid PRIMARY KEY, code text NOT NULL, title text NOT NULL, status text NOT NULL, buyer_ws_id uuid NOT NULL REFERENCES workspaces(id), created_by uuid);
+    CREATE TABLE rfps (id uuid PRIMARY KEY, code text NOT NULL, title text NOT NULL, status text NOT NULL, buyer_ws_id uuid NOT NULL REFERENCES workspaces(id), created_by uuid, awarded_bid_id uuid);
     CREATE TABLE rfp_invitations (id uuid PRIMARY KEY, rfp_id uuid REFERENCES rfps(id) ON DELETE CASCADE, pg_ws_id uuid REFERENCES workspaces(id));
     CREATE TABLE bids (id uuid PRIMARY KEY, rfp_id uuid NOT NULL REFERENCES rfps(id) ON DELETE CASCADE, pg_ws_id uuid NOT NULL REFERENCES workspaces(id), invitation_id uuid REFERENCES rfp_invitations(id), submitted_by uuid);
     CREATE TABLE contracts (id uuid PRIMARY KEY, rfp_id uuid REFERENCES rfps(id) ON DELETE CASCADE, bid_id uuid REFERENCES bids(id), awarded_by uuid);
@@ -49,6 +49,13 @@ beforeEach(async () => {
     CREATE TABLE pg_recommendation_members (pg_ws_id uuid);
     CREATE TABLE bid_quote_templates (created_by uuid);
     CREATE TABLE chat_message_templates (created_by uuid);
+    CREATE TABLE rfp_pg_reviews (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rfp_id uuid REFERENCES rfps(id) ON DELETE CASCADE, pg_ws_id uuid REFERENCES workspaces(id) ON DELETE CASCADE);
+    CREATE TABLE signing_contracts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rfp_id uuid REFERENCES rfps(id) ON DELETE CASCADE, created_by uuid REFERENCES users(id), claimed_for_send_by uuid REFERENCES users(id));
+    CREATE TABLE signing_participants (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), contract_id uuid REFERENCES signing_contracts(id) ON DELETE CASCADE, user_id uuid REFERENCES users(id));
+    CREATE TABLE contract_archives (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id uuid REFERENCES workspaces(id) ON DELETE CASCADE, created_by uuid REFERENCES users(id));
+    CREATE TABLE instant_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), buyer_id uuid REFERENCES workspaces(id), creator uuid REFERENCES users(id));
+    CREATE TABLE instant_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), pg_id uuid REFERENCES workspaces(id), consent_by uuid REFERENCES users(id), selected_by uuid REFERENCES users(id));
+    CREATE TABLE user_signup_consents (user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
     INSERT INTO users VALUES ('${user}', 'member@example.com', '테스트 회원');
     INSERT INTO workspaces VALUES ('${buyer}', '테스트 구매사', 'buyer', 'active'), ('${seller}', '테스트 PG', 'pg', 'active');
     INSERT INTO rfps (id, code, title, status, buyer_ws_id) VALUES ('${rfp}', 'P-TEST-1', '테스트 RFP', 'sent', '${buyer}');
@@ -75,6 +82,11 @@ it('보존 대상 기록은 종류마다 화면 표시와 삭제 거부가 일�
     INSERT INTO chat_messages (id) VALUES (gen_random_uuid());
     INSERT INTO bid_notes (id) VALUES (gen_random_uuid());
     INSERT INTO rfp_team_messages (id) VALUES (gen_random_uuid());
+    INSERT INTO signing_contracts DEFAULT VALUES;
+    INSERT INTO signing_participants DEFAULT VALUES;
+    INSERT INTO contract_archives DEFAULT VALUES;
+    INSERT INTO instant_requests DEFAULT VALUES;
+    INSERT INTO instant_attempts DEFAULT VALUES;
   `);
   for (const [label, table, column] of [
     ['생성한 RFP', 'rfps', 'created_by'],
@@ -87,6 +99,13 @@ it('보존 대상 기록은 종류마다 화면 표시와 삭제 거부가 일�
     ['작성한 입찰 메모', 'bid_notes', 'author_id'],
     ['작성한 RFP 팀 메시지', 'rfp_team_messages', 'author_user_id'],
     ['생성한 RFP 참여 요청', 'rfp_pg_requests', 'created_by_user_id'],
+    ['만들거나 발송한 전자계약', 'signing_contracts', 'created_by'],
+    ['만들거나 발송한 전자계약', 'signing_contracts', 'claimed_for_send_by'],
+    ['서명자로 등록된 전자계약', 'signing_participants', 'user_id'],
+    ['보관한 계약서', 'contract_archives', 'created_by'],
+    ['즉시 견적 요청', 'instant_requests', 'creator'],
+    ['즉시 견적 신청', 'instant_attempts', 'consent_by'],
+    ['즉시 견적 신청', 'instant_attempts', 'selected_by'],
   ]) {
     await client.query(`UPDATE ${table} SET ${column} = $1`, [user]);
     expect(await getUserDeletionImpact(user)).toEqual([{ label, count: 1, kind: 'blocked' }]);
@@ -100,10 +119,12 @@ it('함께 지워지는 기록만 있는 회원은 삭제할 수 있다', async 
   await client.query('INSERT INTO workspace_members VALUES ($1, $2)', [buyer, user]);
   await client.query('INSERT INTO workspace_invitations VALUES ($1, $2)', [buyer, user]);
   await client.query('INSERT INTO bid_quote_templates VALUES ($1)', [user]);
+  await client.query('INSERT INTO user_signup_consents VALUES ($1)', [user]);
   expect(await getUserDeletionImpact(user)).toEqual([
     { label: '소속 멤버십', count: 1, kind: 'deleted' },
     { label: '발송한 초대', count: 1, kind: 'deleted' },
     { label: '저장한 견적 템플릿', count: 1, kind: 'deleted' },
+    { label: '가입 약관 동의', count: 1, kind: 'deleted' },
   ]);
   await expect(deleteUserAction(user, '테스트 회원', '/users')).rejects.toThrow('REDIRECT:/users');
   expect((await client.query('SELECT * FROM users')).rows).toHaveLength(0);
@@ -175,4 +196,58 @@ it('감사 로그 삽입 뒤 삭제가 실패하면 전체 트랜잭션을 롤�
   expect((await client.query('SELECT * FROM admin_audit_logs')).rows).toHaveLength(0);
   expect((await client.query('SELECT * FROM rfps')).rows).toHaveLength(1);
   expect((await client.query('SELECT * FROM bids')).rows).toHaveLength(1);
+});
+
+const count = async (table: string) => (await client.query(`SELECT 1 FROM ${table}`)).rows.length;
+
+it('전자계약이 있는 RFP는 이유를 표시하고 삭제하지 않는다', async () => {
+  await client.query('INSERT INTO signing_contracts (rfp_id) VALUES ($1)', [rfp]);
+  expect(await getRfpDeletionImpact(rfp)).toContainEqual({ label: '전자계약', count: 1, kind: 'blocked' });
+  expect(await deleteRfpAction(rfp, '테스트 RFP')).toEqual({ status: 'error', message: '보존 대상 기록(전자계약)이 있어 삭제할 수 없습니다.' });
+  expect([await count('rfps'), await count('signing_contracts'), await count('admin_audit_logs')]).toEqual([1, 1, 0]);
+});
+
+it('워크스페이스의 보존 대상 기록은 종류마다 화면 표시와 삭제 거부가 일치한다', async () => {
+  for (const [label, table, column, id, path, name] of [
+    ['즉시 견적 요청', 'instant_requests', 'buyer_id', buyer, '/buyers', '테스트 구매사'],
+    ['즉시 견적 신청', 'instant_attempts', 'pg_id', seller, '/sellers', '테스트 PG'],
+    ['보관한 계약서', 'contract_archives', 'workspace_id', buyer, '/buyers', '테스트 구매사'],
+    ['보관한 계약서', 'contract_archives', 'workspace_id', seller, '/sellers', '테스트 PG'],
+    ['전자계약', 'signing_contracts', 'rfp_id', buyer, '/buyers', '테스트 구매사'],
+  ] as const) {
+    await client.query(`INSERT INTO ${table} (${column}) VALUES ($1)`, [table === 'signing_contracts' ? rfp : id]);
+    expect((await getWorkspaceDeletionImpact(id)).filter((item) => item.kind === 'blocked'), label).toEqual([{ label, count: 1, kind: 'blocked' }]);
+    expect(await deleteWorkspaceAction(id, path, name), label).toMatchObject({ status: 'error', message: expect.stringContaining(label) });
+    await client.exec(`DELETE FROM ${table}`);
+  }
+  expect([await count('workspaces'), await count('rfps'), await count('bids'), await count('admin_audit_logs')]).toEqual([2, 1, 1, 0]);
+});
+
+it('PG는 선정된 견적에 전자계약이 있을 때만 삭제를 막는다', async () => {
+  await client.query('INSERT INTO signing_contracts (rfp_id) VALUES ($1)', [rfp]);
+  expect((await getWorkspaceDeletionImpact(seller)).some((item) => item.kind === 'blocked')).toBe(false);
+  await client.query('UPDATE rfps SET awarded_bid_id = $1', [bid]);
+  expect(await getWorkspaceDeletionImpact(seller)).toContainEqual({ label: '전자계약', count: 1, kind: 'blocked' });
+  expect(await deleteWorkspaceAction(seller, '/sellers', '테스트 PG')).toMatchObject({ status: 'error' });
+});
+
+it('함께 지워지는 맞춤 상담을 RFP와 워크스페이스 화면에 표시한다', async () => {
+  await client.query('INSERT INTO rfp_pg_reviews (rfp_id, pg_ws_id) VALUES ($1, $2)', [rfp, seller]);
+  const consultation = { label: '맞춤 상담', count: 1, kind: 'deleted' };
+  expect(await getRfpDeletionImpact(rfp)).toContainEqual(consultation);
+  expect(await getWorkspaceDeletionImpact(buyer)).toContainEqual(consultation);
+  expect(await getWorkspaceDeletionImpact(seller)).toContainEqual(consultation);
+});
+
+it('목록에 없는 기록이 외래키로 삭제를 막아도 오류 화면 대신 안내하고 롤백한다', async () => {
+  await client.exec(`
+    CREATE TABLE new_records (user_id uuid REFERENCES users(id), workspace_id uuid REFERENCES workspaces(id), rfp_id uuid REFERENCES rfps(id));
+    INSERT INTO new_records VALUES ('${user}', NULL, NULL), (NULL, '${buyer}', NULL), (NULL, NULL, '${rfp}');
+  `);
+  const refused = { status: 'error', message: '다른 기록에서 사용 중이라 삭제할 수 없습니다. 개발팀에 확인해 주세요.' };
+  expect(await deleteUserAction(user, '테스트 회원')).toEqual(refused);
+  expect(await deleteRfpAction(rfp, '테스트 RFP')).toEqual(refused);
+  await client.exec('DELETE FROM new_records WHERE rfp_id IS NOT NULL');
+  expect(await deleteWorkspaceAction(buyer, '/buyers', '테스트 구매사')).toEqual(refused);
+  expect([await count('users'), await count('workspaces'), await count('rfps'), await count('contracts'), await count('admin_audit_logs')]).toEqual([1, 2, 1, 1, 0]);
 });
