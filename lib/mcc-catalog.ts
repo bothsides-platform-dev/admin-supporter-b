@@ -34,8 +34,3 @@ export const MCC_INDUSTRIES = [
   { code: '7997', name: '회원제 스포츠·레크리에이션 클럽', category: '여행·여가' },
   { code: '7999', name: '기타 레크리에이션 서비스', category: '여행·여가' },
 ] as const;
-
-export function searchMccIndustries(query: string) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return MCC_INDUSTRIES.filter(item => terms.every(term => `${item.code} ${item.name} ${item.category}`.toLowerCase().includes(term)));
-}

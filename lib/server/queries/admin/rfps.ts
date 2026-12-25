@@ -106,34 +106,6 @@ function summarizePgResponses(invitations: PgInvitationRow[], rfpBids: RawBidRow
   }));
 }
 
-export async function listAllRfps(
-  opts: { q?: string; status?: string } = {},
-  db: DB = actionDb(),
-): Promise<RfpListRow[]> {
-  const { q, status } = opts;
-  return db
-    .select({
-      id: rfps.id,
-      code: rfps.code,
-      title: rfps.title,
-      status: rfps.status,
-      deadline: rfps.deadline,
-      buyerName: workspaces.name,
-      buyerWsId: rfps.buyerWsId,
-    })
-    .from(rfps)
-    .innerJoin(workspaces, eq(rfps.buyerWsId, workspaces.id))
-    .where(
-      and(
-        q ? or(ilike(rfps.title, `%${q}%`), ilike(rfps.code, `%${q}%`)) : undefined,
-        status && status !== 'all'
-          ? eq(rfps.status, status as 'draft' | 'sent' | 'closed' | 'cancelled' | 'awarded')
-          : undefined,
-      ),
-    )
-    .orderBy(desc(rfps.createdAt)) as Promise<RfpListRow[]>;
-}
-
 export async function listAllRfpsPage(
   opts: ListParams = {},
   db: DB = actionDb(),

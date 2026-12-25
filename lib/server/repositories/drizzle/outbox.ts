@@ -1,5 +1,5 @@
-// Drizzle outbox repository. Step 10 wires the full surface — enqueue,
-// pending, markResult, and `flush(sender, limit)` which drains pending rows
+// Drizzle outbox repository — enqueue, markResult, and
+// `flush(sender, limit)` which drains pending rows
 // through a `Sender` under FOR UPDATE SKIP LOCKED so concurrent cron + post-
 // commit callers don't double-deliver.
 import { eq, isNotNull, sql, lte, and, inArray } from 'drizzle-orm';
@@ -71,22 +71,6 @@ export class DrizzleOutboxRepository implements OutboxRepo {
       })
       .returning();
     return inserted.length > 0 ? rowToEntry(inserted[0]) : null;
-  }
-
-  async pending(limit: number, tx?: Tx): Promise<OutboxEntry[]> {
-    const db = this.h(tx);
-    const rows = await db
-      .select()
-      .from(outboxEntries)
-      .where(
-        and(
-          eq(outboxEntries.status, 'pending'),
-          adminDeliverableEvent,
-          lte(outboxEntries.scheduledAt, sql`now()`),
-        ),
-      )
-      .limit(limit);
-    return rows.map(rowToEntry);
   }
 
   async markResult(
