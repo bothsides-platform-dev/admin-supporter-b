@@ -1,7 +1,9 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getRfpDetail, listAllRfps } from '../rfps';
+
+vi.mock('@/lib/auth/admin-session', () => ({ requireAdminPermission: vi.fn() }));
 
 // getRfpDetail 이 select(rfps) 로 테이블 전체를 조회하므로(부분 컬럼 select 가 아님),
 // 여기 rfps 테이블 DDL 은 lib/db/schema/rfps.ts 의 전 컬럼을 그대로 반영해야 한다 —

@@ -1,6 +1,7 @@
 import { readRfpBidQuotes, type BidQuoteDetails, type StoredQuoteConditions } from '@/lib/quote/read-rfp-bids';
 import { and, asc, desc, eq, gte, ilike, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, dateBounds, pageNumber, type ListParams } from '@/lib/admin-list';
+import { requireAdminPermission } from '@/lib/auth/admin-session';
 import {
   rfps,
   rfpInvitations,
@@ -137,6 +138,7 @@ export async function listAllRfpsPage(
   opts: ListParams = {},
   db: DB = actionDb(),
 ): Promise<{ rows: RfpListRow[]; total: number; page: number }> {
+  await requireAdminPermission('data.view');
   const { fromDate, toDate } = dateBounds(opts.from, opts.to);
   const where = and(
     opts.q ? or(ilike(rfps.title, `%${opts.q}%`), ilike(rfps.code, `%${opts.q}%`)) : undefined,
