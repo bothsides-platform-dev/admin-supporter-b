@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, uniqueIndex, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, integer, uniqueIndex, index, check } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { outboxEventEnum, outboxStatusEnum } from './_enums';
 
@@ -15,6 +15,9 @@ export const outboxEntries = pgTable(
     attempts: integer('attempts').notNull().default(0),
     maxAttempts: integer('max_attempts').notNull().default(5),
     scheduledAt: timestamp('scheduled_at', { withTimezone: true }).notNull().default(sql`now()`),
+    // 발송 선점. bidit 의 메일 실행기와 같은 규칙을 쓴다(DDL: bidit scripts/migrations/20261022-outbox-claims.sql).
+    claimToken: uuid('claim_token'),
+    claimExpiresAt: timestamp('claim_expires_at', { withTimezone: true }),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     lastError: text('last_error'),
     providerMessageId: text('provider_message_id'),
@@ -32,5 +35,6 @@ export const outboxEntries = pgTable(
     index('outbox_pending_idx')
       .on(t.scheduledAt)
       .where(sql`${t.status} = 'pending'`),
+    check('outbox_claim_pair_check', sql`(${t.claimToken} IS NULL) = (${t.claimExpiresAt} IS NULL)`),
   ],
 );

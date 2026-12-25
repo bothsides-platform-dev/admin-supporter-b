@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation';
 import { workspaces, adminAuditLogs, rfps, rfpInvitations, bids, contracts, pgAgreementRates } from '@/lib/db/schema';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
+import { workspacePreservedRecords } from '@/lib/server/queries/admin/deletion-impact';
+import { refuseIfPreserved, refuseIfReferenced } from './deletion-guard';
 import type { ActionState } from '@/lib/action-state';
 import { safeListReturnTo } from '@/lib/admin-return-to';
 
@@ -27,6 +29,10 @@ export async function deleteWorkspaceAction(
     if (!wsRow) return { status: 'error', message: '워크스페이스를 찾을 수 없습니다. 새로고침해 주세요.' };
     if (wsRow.name !== confirmationName) return { status: 'error', message: '확인 이름이 현재 워크스페이스 이름과 다릅니다.' };
     if ((wsRow.type === 'buyer' ? '/buyers' : '/sellers') !== returnPath) return { status: 'error', message: '삭제 대상 유형이 일치하지 않습니다.' };
+    // 확인과 삭제 사이에 이 구매사의 RFP 에 전자계약이 생기지 않게 RFP 도 잠근다.
+    await tx.select({ id: rfps.id }).from(rfps).where(eq(rfps.buyerWsId, workspaceId)).for('update');
+    const refused = await refuseIfPreserved(tx, workspacePreservedRecords(tx, workspaceId));
+    if (refused) return refused;
 
     await tx.insert(adminAuditLogs).values({
       actor: session.adminId,
@@ -54,7 +60,7 @@ export async function deleteWorkspaceAction(
     // 워크스페이스 삭제 (workspace_members·workspace_invitations·columns 등 cascade FK는 DB가 처리)
     await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
     return null;
-  });
+  }).catch(refuseIfReferenced);
 
   if (result) return result;
   redirect(safeListReturnTo(returnTo, returnPath));

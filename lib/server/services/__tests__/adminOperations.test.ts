@@ -54,7 +54,7 @@ beforeAll(async () => {
     create table admin_followup_updates(id uuid primary key default gen_random_uuid(),task_id uuid,actor text,note text,created_at timestamptz default now());
     create table outbox_entries(id uuid primary key default gen_random_uuid(),event text,to_addr text,subject text,html text,dedupe_key text,
       status text default 'pending',attempts int default 0,max_attempts int default 5,scheduled_at timestamptz default now(),sent_at timestamptz,
-      last_error text,provider_message_id text,provider_event text,provider_checked_at timestamptz);
+      claim_token uuid,claim_expires_at timestamptz,last_error text,provider_message_id text,provider_event text,provider_checked_at timestamptz);
     create unique index outbox_key on outbox_entries(dedupe_key) where dedupe_key is not null;
     insert into workspaces(id,name,type) values ('${buyer}','같은회사','buyer'),('${pg}','같은회사','pg'),('${other}','예전 PG','pg');
     insert into pg_profiles values ('${pg}','123-45-67890');
@@ -155,10 +155,10 @@ it('실제 초대와 승인 회원만 예약하고 재요청·자동 알림과 �
     "insert into outbox_entries(event,to_addr,subject,html) values ('rfp.consultation',$1,'상담 안내','상담 안내')",
     [t.email],
   );
-  const invite = await outbox.enqueue({ event: 'rfp.invited', to: t.email, subject: '초대', html: '초대' });
+  const approval = await outbox.enqueue({ event: 'workspace.approved', to: t.email, subject: '승인', html: '승인' });
   const adminSender = vi.fn().mockResolvedValue({ ok: true });
   expect(await outbox.flush(adminSender)).toEqual({ ok: 1, failed: 0 });
-  expect(adminSender).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: invite!.id }));
+  expect(adminSender).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: approval!.id }));
   const pending = await client.query("select event from outbox_entries where status='pending' order by event");
   expect(pending.rows).toEqual([{ event: 'rfp.consultation' }, { event: 'rfp.deadline_reminder' }]);
   const exceptionId = randomUUID();

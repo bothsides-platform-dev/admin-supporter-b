@@ -1,17 +1,27 @@
-// Drizzle outbox repository — enqueue, markResult, and
-// `flush(sender, limit)` which drains pending rows
-// through a `Sender` under FOR UPDATE SKIP LOCKED so concurrent cron + post-
-// commit callers don't double-deliver.
-import { eq, isNotNull, sql, lte, and, inArray } from 'drizzle-orm';
+// Drizzle outbox repository — enqueue, and `flush(sender, limit)` which sends the
+// mails admin actions enqueue. bidit drains the same table with the same claim
+// columns, so a row one app is sending is never sent by the other.
+import { randomUUID } from 'node:crypto';
+import { eq, gt, inArray, isNotNull, isNull, lte, and, or, sql } from 'drizzle-orm';
 import { outboxEntries } from '@/lib/db/schema';
 import type { DB } from '@/lib/db/index';
-import type { OutboxEntry, OutboxEvent, Sender } from '../../outbox/types';
+import type { OutboxEntry, OutboxEvent, Sender, SendResult } from '../../outbox/types';
 import type { OutboxRepo, Tx } from '../types';
 
 type OutboxRow = typeof outboxEntries.$inferSelect;
 
-// The service worker revalidates consultation recipients and records deadline email receipts.
-const adminDeliverableEvent = sql`${outboxEntries.event}::text not in ('rfp.consultation', 'rfp.deadline_reminder', 'pg.instant_quote')`;
+/**
+ * 관리자 액션이 만드는 메일. 나머지는 bidit 만 보낸다 — 채팅의 읽음 여부, 상담 담당자,
+ * 폐지된 안내처럼 보내기 직전에 bidit 이 다시 확인하는 조건을 이 앱은 모른다.
+ */
+const ADMIN_EVENTS = [
+  'workspace.approved',
+  'workspace.rejected',
+  'membership.approved',
+  'membership.rejected',
+] as const satisfies readonly OutboxEvent[];
+
+type ClaimedEntry = OutboxEntry & { claimToken: string };
 
 function rowToEntry(row: OutboxRow): OutboxEntry {
   return {
@@ -73,128 +83,80 @@ export class DrizzleOutboxRepository implements OutboxRepo {
     return inserted.length > 0 ? rowToEntry(inserted[0]) : null;
   }
 
-  async markResult(
-    id: string,
-    result: { ok: true } | { ok: false; error: string },
-    tx?: Tx,
-  ): Promise<void> {
-    const db = this.h(tx);
-    if (result.ok) {
-      await db
-        .update(outboxEntries)
-        .set({
-          status: 'sent',
-          sentAt: sql`now()`,
-          attempts: sql`${outboxEntries.attempts} + 1`,
-        })
-        .where(eq(outboxEntries.id, id));
-    } else {
-      // Increment attempts; flip to 'failed' when max reached. Two-step is
-      // simpler than a CASE expression at this layer.
-      await db
-        .update(outboxEntries)
-        .set({
-          attempts: sql`${outboxEntries.attempts} + 1`,
-          lastError: result.error,
-        })
-        .where(eq(outboxEntries.id, id));
-      await db
-        .update(outboxEntries)
-        .set({ status: 'failed' })
-        .where(
-          and(
-            eq(outboxEntries.id, id),
-            sql`${outboxEntries.attempts} >= ${outboxEntries.maxAttempts}`,
-          ),
-        );
-    }
-  }
-
   /**
-   * Drain pending entries through `sender`. Two-phase to avoid holding
-   * row locks across the network call:
-   *
-   *   Phase 1 (in tx):
-   *     - `SELECT ... FOR UPDATE SKIP LOCKED LIMIT $limit` claims a batch.
-   *     - **Push `scheduled_at` 5 minutes into the future** for the claimed
-   *       ids — this is the real lease. SKIP LOCKED alone is NOT enough:
-   *       once the SELECT tx commits and locks release, a concurrent flush
-   *       would otherwise see the same `status='pending', scheduled_at <=
-   *       now()` rows and re-deliver. Bumping scheduled_at moves them out
-   *       of the "ready" window for the lease duration.
-   *     - tx commits.
-   *
-   *   Phase 2 (no tx): `sender(entry)` then `markResult` — the latter
-   *     flips status to 'sent' or 'failed' (or leaves 'pending' to retry
-   *     on the next tick once the 5-min lease expires). **`markResult`
-   *     already increments attempts in both branches** — flush MUST NOT
-   *     increment separately or the maxAttempts → 'failed' transition
-   *     fires one round early.
-   *
-   * Crash-safety: if the worker dies between Phase 1 and markResult, the
-   * row stays `status='pending'` with `scheduled_at = now()+5min`. The
-   * next flush after that timestamp picks it up and re-attempts.
+   * 보낼 메일 한 건을 선점한다. 트랜잭션은 바로 끝나므로 발송하는 동안 행을 잠그지 않는다.
+   * 발송 중에 앱이 멈추면 5분 뒤 선점이 만료되어 어느 앱이든 이어받는다.
    */
-  async flush(
-    sender: Sender,
-    limit: number = 50,
-    _tx?: Tx,
-  ): Promise<{ ok: number; failed: number }> {
-    // We do NOT honour `_tx` here — flush always opens its own transaction
-    // so the lease bump commits even when called from a fire-and-forget
-    // caller that has no tx of its own. Accepting `_tx` keeps the
-    // OutboxRepo signature uniform with the other repos.
-    void _tx;
-    const db = this._db;
-
-    let ok = 0;
-    let failed = 0;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const claimed: OutboxEntry[] = await db.transaction(async (tx: any) => {
-      const rows = await tx
+  private claimNext(): Promise<ClaimedEntry | null> {
+    return this._db.transaction(async (tx: DB) => {
+      const [row] = await tx
         .select()
         .from(outboxEntries)
         .where(
           and(
             eq(outboxEntries.status, 'pending'),
-            adminDeliverableEvent,
+            inArray(outboxEntries.event, ADMIN_EVENTS),
             lte(outboxEntries.scheduledAt, sql`now()`),
+            or(isNull(outboxEntries.claimExpiresAt), lte(outboxEntries.claimExpiresAt, sql`now()`)),
           ),
         )
-        .orderBy(outboxEntries.scheduledAt)
-        .limit(limit)
+        .orderBy(outboxEntries.scheduledAt, outboxEntries.id)
+        .limit(1)
         .for('update', { skipLocked: true });
-
-      if (rows.length === 0) return [] as OutboxEntry[];
-
-      // Lease: push `scheduled_at` 5 min out so a concurrent flush that
-      // runs after this tx commits doesn't re-see the same rows. Without
-      // this, FOR UPDATE SKIP LOCKED only protects rows during this tx —
-      // not across the gap between SELECT-commit and markResult.
-      const ids = rows.map((r: { id: string }) => r.id);
+      if (!row) return null;
+      const claimToken = randomUUID();
       await tx
         .update(outboxEntries)
-        .set({ scheduledAt: sql`now() + interval '5 minutes'` })
-        .where(inArray(outboxEntries.id, ids));
-
-      return rows.map(rowToEntry) as OutboxEntry[];
+        .set({ claimToken, claimExpiresAt: sql`now() + interval '5 minutes'` })
+        .where(eq(outboxEntries.id, row.id));
+      return { ...rowToEntry(row), claimToken };
     });
+  }
 
-    for (const entry of claimed) {
+  /** 선점이 아직 유효할 때만 결과를 남긴다. 다른 실행기가 이어받았으면 false. */
+  private async complete(entry: ClaimedEntry, result: SendResult): Promise<boolean> {
+    const attempts = entry.attempts + 1;
+    const updated = await this._db
+      .update(outboxEntries)
+      .set({
+        claimToken: null,
+        claimExpiresAt: null,
+        attempts,
+        ...(result.ok
+          ? { status: 'sent' as const, sentAt: sql`now()` }
+          : {
+              status: attempts >= entry.maxAttempts ? ('failed' as const) : ('pending' as const),
+              lastError: result.error ?? 'unknown',
+              scheduledAt: sql`now() + interval '5 minutes'`,
+            }),
+      })
+      .where(
+        and(
+          eq(outboxEntries.id, entry.id),
+          eq(outboxEntries.status, 'pending'),
+          eq(outboxEntries.claimToken, entry.claimToken),
+          gt(outboxEntries.claimExpiresAt, sql`now()`),
+        ),
+      )
+      .returning({ id: outboxEntries.id });
+    return updated.length === 1;
+  }
+
+  /**
+   * 관리자 메일을 최대 `limit` 건 보낸다. 한 건씩 선점하고 보내므로 앞 메일이 오래 걸려도
+   * 뒤 메일의 선점이 그사이 만료되지 않는다. 실패한 메일은 5분 뒤 다시 보낼 수 있다.
+   */
+  async flush(sender: Sender, limit: number = 50): Promise<{ ok: number; failed: number }> {
+    let ok = 0;
+    let failed = 0;
+    for (let i = 0; i < limit; i++) {
+      const entry = await this.claimNext();
+      if (!entry) break;
       const result = await sender(entry);
-      if (result.ok) {
-        await this.markResult(entry.id, { ok: true });
-        ok++;
-      } else {
-        await this.markResult(entry.id, {
-          ok: false,
-          error: result.error ?? 'unknown',
-        });
-        failed++;
-      }
+      if (!(await this.complete(entry, result))) continue;
+      if (result.ok) ok++;
+      else failed++;
     }
-
     return { ok, failed };
   }
 }

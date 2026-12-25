@@ -18,14 +18,5 @@ export interface OutboxRepo {
     },
     tx?: Tx,
   ): Promise<OutboxEntry | null>;
-  markResult(
-    id: string,
-    result: { ok: true } | { ok: false; error: string },
-    tx?: Tx,
-  ): Promise<void>;
-  flush(
-    sender: Sender,
-    limit?: number,
-    tx?: Tx,
-  ): Promise<{ ok: number; failed: number }>;
+  flush(sender: Sender, limit?: number): Promise<{ ok: number; failed: number }>;
 }

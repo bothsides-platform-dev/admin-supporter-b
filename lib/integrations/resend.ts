@@ -43,12 +43,16 @@ export const ResendSender: Sender = async (entry) => {
 
   try {
     const client = getClient(apiKey);
-    const result = await client.emails.send({
-      from: resolveFrom(),
-      to: entry.to,
-      subject: entry.subject,
-      html: entry.html,
-    });
+    const result = await client.emails.send(
+      {
+        from: resolveFrom(),
+        to: entry.to,
+        subject: entry.subject,
+        html: entry.html,
+      },
+      // 발송은 됐는데 결과를 남기지 못한 메일을 다시 보내도 Resend 가 한 번만 전달한다.
+      { idempotencyKey: entry.id },
+    );
 
     if ('error' in result && result.error) {
       const err = result.error as { name?: string; message?: string };
