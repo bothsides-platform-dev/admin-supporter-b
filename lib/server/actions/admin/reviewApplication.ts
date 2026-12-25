@@ -11,6 +11,7 @@ import { DrizzleOutboxRepository } from '@/lib/server/repositories/drizzle/outbo
 import { renderWorkspaceApproved } from '@/lib/server/outbox/templates/workspaceApproved';
 import { renderWorkspaceRejected } from '@/lib/server/outbox/templates/workspaceRejected';
 import { flushAfterCommit } from '@/lib/server/outbox/post-commit';
+import { isReviewOpen, isReviewWaiting, REVIEW_WAITING_STATUSES } from '@/lib/review-queue';
 import { MERCHANT_TIERS, type MerchantTier } from '@/lib/types/biz-profile';
 
 type DB = ReturnType<typeof actionDb>;
@@ -19,9 +20,8 @@ type Decision = 'approve' | 'reject' | 'needs_more_info';
 const Id = z.string().uuid();
 const Reason = z.string().trim().min(1).max(2000);
 const Grade = z.enum(MERCHANT_TIERS);
-const REVIEWABLE = ['submitted', 'review_pending', 'needs_more_info'] as const;
 const Snapshot = z.object({
-  status: z.enum(REVIEWABLE),
+  status: z.enum(REVIEW_WAITING_STATUSES),
   reviewedAt: z.iso.datetime().nullable(),
   reason: z.string().nullable(),
 }).strict();
@@ -63,10 +63,10 @@ async function reviewApplicationAs(
     const [application] = await tx.select().from(verificationApplications)
       .where(eq(verificationApplications.id, id.data)).for('update');
     if (!application) return { ok: false as const, error: 'NOT_FOUND' };
-    if (!REVIEWABLE.includes(application.status as typeof REVIEWABLE[number])) {
+    if (!isReviewWaiting(application.status)) {
       return { ok: false as const, error: 'ALREADY_PROCESSED' };
     }
-    if (bulk ? application.status === 'needs_more_info' :
+    if (bulk ? !isReviewOpen(application.status) :
       application.status !== snapshot?.data.status ||
       (application.reviewedAt?.toISOString() ?? null) !== snapshot?.data.reviewedAt ||
       application.reason !== snapshot?.data.reason) {
@@ -123,7 +123,7 @@ async function reviewApplicationAs(
       reviewedBy: actor,
       reviewedAt: now,
       reason: nextReason,
-    }).where(and(eq(verificationApplications.id, application.id), inArray(verificationApplications.status, REVIEWABLE)));
+    }).where(and(eq(verificationApplications.id, application.id), inArray(verificationApplications.status, REVIEW_WAITING_STATUSES)));
     if (decision === 'approve') {
       await tx.update(workspaces).set({
         status: 'active', reviewedAt: now,

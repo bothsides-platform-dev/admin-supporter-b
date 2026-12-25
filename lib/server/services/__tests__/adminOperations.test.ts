@@ -156,7 +156,6 @@ it('실제 초대와 승인 회원만 예약하고 재요청·자동 알림과 �
     [t.email],
   );
   const invite = await outbox.enqueue({ event: 'rfp.invited', to: t.email, subject: '초대', html: '초대' });
-  expect((await outbox.pending(10)).map((row) => row.id)).toEqual([invite!.id]);
   const adminSender = vi.fn().mockResolvedValue({ ok: true });
   expect(await outbox.flush(adminSender)).toEqual({ ok: 1, failed: 0 });
   expect(adminSender).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: invite!.id }));

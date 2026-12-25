@@ -18,7 +18,6 @@ export interface OutboxRepo {
     },
     tx?: Tx,
   ): Promise<OutboxEntry | null>;
-  pending(limit: number, tx?: Tx): Promise<OutboxEntry[]>;
   markResult(
     id: string,
     result: { ok: true } | { ok: false; error: string },

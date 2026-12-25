@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 import { verificationApplications, workspaces } from '@/lib/db/schema';
 import { dateBounds } from '@/lib/admin-list';
+import { isReviewWaiting, REVIEW_OPEN_STATUSES } from '@/lib/review-queue';
 
 type DB = ReturnType<typeof actionDb>;
 
@@ -21,10 +22,7 @@ export async function getNextReviewApplicationId(
     : new URLSearchParams();
   const status = params.get('status');
   if (status === 'approved' || status === 'rejected') return null;
-  const actionableStatus = status && ['submitted', 'review_pending', 'needs_more_info'].includes(status) ? status : null;
-  const statuses = actionableStatus
-    ? [actionableStatus as 'submitted' | 'review_pending' | 'needs_more_info']
-    : ['submitted', 'review_pending'] as const;
+  const statuses = status && isReviewWaiting(status) ? [status] : REVIEW_OPEN_STATUSES;
   const type = params.get('type');
   const q = params.get('q')?.trim();
   const { fromDate, toDate } = dateBounds(params.get('from') ?? undefined, params.get('to') ?? undefined);

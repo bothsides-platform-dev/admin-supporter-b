@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { describe, expect, it, vi } from 'vitest';
-import { getRfpDetail, listAllRfps } from '../rfps';
+import { getRfpDetail, listAllRfpsPage } from '../rfps';
 
 vi.mock('@/lib/auth/admin-session', () => ({ requireAdminPermission: vi.fn() }));
 
@@ -415,23 +415,26 @@ describe('getRfpDetail', () => {
   });
 });
 
-describe('listAllRfps', () => {
-  it('구매사명을 조인해 최신순으로 반환하고 q/status 로 필터링한다', async () => {
+describe('listAllRfpsPage', () => {
+  it('구매사명을 조인해 반환하고 q/status 로 필터링한다', async () => {
     const client = new PGlite();
     await seedFullRfp(client);
     const db = drizzle(client);
 
-    const all = await listAllRfps({}, db);
-    expect(all).toEqual([
-      expect.objectContaining({
-        code: 'P-2609-0001',
-        buyerName: '테스트구매사',
-        status: 'sent',
-      }),
-    ]);
+    expect(await listAllRfpsPage({}, db)).toEqual({
+      rows: [
+        expect.objectContaining({
+          code: 'P-2609-0001',
+          buyerName: '테스트구매사',
+          status: 'sent',
+        }),
+      ],
+      total: 1,
+      page: 1,
+    });
 
-    expect(await listAllRfps({ q: '존재하지않음' }, db)).toEqual([]);
-    expect(await listAllRfps({ status: 'draft' }, db)).toEqual([]);
-    expect(await listAllRfps({ status: 'sent' }, db)).toHaveLength(1);
+    expect(await listAllRfpsPage({ q: '존재하지않음' }, db)).toMatchObject({ rows: [], total: 0 });
+    expect(await listAllRfpsPage({ status: 'draft' }, db)).toMatchObject({ rows: [], total: 0 });
+    expect(await listAllRfpsPage({ status: 'sent' }, db)).toMatchObject({ total: 1 });
   });
 });

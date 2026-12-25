@@ -67,6 +67,48 @@ it('회원의 보존 대상 기록을 차단으로 표시하고 삭제 액션에
   expect((await client.query('SELECT * FROM admin_audit_logs')).rows).toHaveLength(0);
 });
 
+it('보존 대상 기록은 종류마다 화면 표시와 삭제 거부가 일치한다', async () => {
+  await client.exec(`
+    INSERT INTO rfp_requote_requests DEFAULT VALUES;
+    INSERT INTO rfp_pg_requests DEFAULT VALUES;
+    INSERT INTO chat_message_templates DEFAULT VALUES;
+    INSERT INTO chat_messages (id) VALUES (gen_random_uuid());
+    INSERT INTO bid_notes (id) VALUES (gen_random_uuid());
+    INSERT INTO rfp_team_messages (id) VALUES (gen_random_uuid());
+  `);
+  for (const [label, table, column] of [
+    ['생성한 RFP', 'rfps', 'created_by'],
+    ['제출한 입찰', 'bids', 'submitted_by'],
+    ['체결한 계약', 'contracts', 'awarded_by'],
+    ['업로드한 첨부파일', 'attachments', 'uploaded_by'],
+    ['작성한 채팅 템플릿', 'chat_message_templates', 'created_by'],
+    ['생성한 재견적 요청', 'rfp_requote_requests', 'created_by_user_id'],
+    ['작성한 채팅', 'chat_messages', 'author_user_id'],
+    ['작성한 입찰 메모', 'bid_notes', 'author_id'],
+    ['작성한 RFP 팀 메시지', 'rfp_team_messages', 'author_user_id'],
+    ['생성한 RFP 참여 요청', 'rfp_pg_requests', 'created_by_user_id'],
+  ]) {
+    await client.query(`UPDATE ${table} SET ${column} = $1`, [user]);
+    expect(await getUserDeletionImpact(user)).toEqual([{ label, count: 1, kind: 'blocked' }]);
+    expect(await deleteUserAction(user, '테스트 회원'), label).toMatchObject({ status: 'error' });
+    await client.exec(`UPDATE ${table} SET ${column} = NULL`);
+  }
+  expect((await client.query('SELECT * FROM users WHERE id = $1', [user])).rows).toHaveLength(1);
+});
+
+it('함께 지워지는 기록만 있는 회원은 삭제할 수 있다', async () => {
+  await client.query('INSERT INTO workspace_members VALUES ($1, $2)', [buyer, user]);
+  await client.query('INSERT INTO workspace_invitations VALUES ($1, $2)', [buyer, user]);
+  await client.query('INSERT INTO bid_quote_templates VALUES ($1)', [user]);
+  expect(await getUserDeletionImpact(user)).toEqual([
+    { label: '소속 멤버십', count: 1, kind: 'deleted' },
+    { label: '발송한 초대', count: 1, kind: 'deleted' },
+    { label: '저장한 견적 템플릿', count: 1, kind: 'deleted' },
+  ]);
+  await expect(deleteUserAction(user, '테스트 회원', '/users')).rejects.toThrow('REDIRECT:/users');
+  expect((await client.query('SELECT * FROM users')).rows).toHaveLength(0);
+});
+
 it('회원 삭제도 현재 이름을 서버에서 검증한다', async () => {
   expect(await deleteUserAction(user, '틀린 이름')).toMatchObject({ status: 'error' });
   expect((await client.query('SELECT * FROM users WHERE id = $1', [user])).rows).toHaveLength(1);
