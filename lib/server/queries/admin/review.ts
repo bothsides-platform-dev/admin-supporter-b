@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, gte, ilike, inArray, lt, sql } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, dateBounds, pageNumber, type ListParams } from '@/lib/admin-list';
-import { workspaces, verificationApplications, pgProfiles, bizProfiles } from '@/lib/db/schema';
+import { workspaces, verificationApplications, verificationStatusEnum, pgProfiles, bizProfiles } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 import { getWorkspaceAdminUser } from './workspaceOwner';
-import { REVIEW_OPEN_STATUS, REVIEW_OPEN_STATUSES, REVIEW_WAITING_STATUSES } from '@/lib/review-queue';
+import { isReviewWaiting, REVIEW_OPEN_STATUS, REVIEW_OPEN_STATUSES } from '@/lib/review-queue';
 import { waitingDays } from '@/lib/utils';
 
 type DB = ReturnType<typeof actionDb>;
@@ -22,11 +22,11 @@ export interface PendingApplicationRow {
 
 export async function listApplicationsPage(opts: ListParams = {}, db: DB = actionDb()) {
   const { fromDate, toDate } = dateBounds(opts.from, opts.to);
-  const validStatus = ['submitted', 'review_pending', 'needs_more_info', 'approved', 'rejected'];
+  const status = verificationStatusEnum.enumValues.find((value) => value === opts.status);
   const where = and(
     opts.status === REVIEW_OPEN_STATUS
-      ? inArray(verificationApplications.status, [...REVIEW_OPEN_STATUSES])
-      : validStatus.includes(opts.status ?? '') ? eq(verificationApplications.status, opts.status as 'submitted' | 'review_pending' | 'needs_more_info' | 'approved' | 'rejected') : undefined,
+      ? inArray(verificationApplications.status, REVIEW_OPEN_STATUSES)
+      : status ? eq(verificationApplications.status, status) : undefined,
     ['buyer', 'pg'].includes(opts.type ?? '') ? eq(verificationApplications.orgType, opts.type!) : undefined,
     opts.q ? ilike(workspaces.name, `%${opts.q}%`) : undefined,
     fromDate ? gte(verificationApplications.submittedAt, fromDate) : undefined,
@@ -40,7 +40,7 @@ export async function listApplicationsPage(opts: ListParams = {}, db: DB = actio
     .orderBy(...order).limit(ADMIN_PAGE_SIZE).offset((page - 1) * ADMIN_PAGE_SIZE);
   const now = Date.now();
   return {
-    rows: rows.map((row) => ({ ...row, waitingDays: REVIEW_WAITING_STATUSES.includes(row.status) ? waitingDays(row.submittedAt, now) : null })) as PendingApplicationRow[],
+    rows: rows.map((row) => ({ ...row, waitingDays: isReviewWaiting(row.status) ? waitingDays(row.submittedAt, now) : null })) as PendingApplicationRow[],
     total,
     page,
   };

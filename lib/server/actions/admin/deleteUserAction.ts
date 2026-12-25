@@ -2,24 +2,10 @@
 
 import { eq, sql } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
-import {
-  users,
-  adminAuditLogs,
-  workspaceInvitations,
-  bidQuoteTemplates,
-  rfpRequoteRequests,
-  attachments,
-  contracts,
-  bids,
-  rfps,
-  chatMessages,
-  chatMessageTemplates,
-  bidNotes,
-  rfpTeamMessages,
-  rfpPgRequests,
-} from '@/lib/db/schema';
+import { users, adminAuditLogs, workspaceInvitations, bidQuoteTemplates } from '@/lib/db/schema';
 import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
+import { USER_LINKED_RECORDS } from '@/lib/server/queries/admin/deletion-impact';
 import type { ActionState } from '@/lib/action-state';
 import { safeListReturnTo } from '@/lib/admin-return-to';
 
@@ -38,14 +24,8 @@ export async function deleteUserAction(userId: string, confirmationName: string,
     if (userRow.name !== confirmationName) return { status: 'error', message: '확인 이름이 현재 회원 이름과 다릅니다.' };
     // These records belong to other users/workspaces too. Erasing them to remove an
     // account would destroy transaction and communication history.
-    const protectedTables = [
-      [rfps, rfps.createdBy], [bids, bids.submittedBy], [contracts, contracts.awardedBy],
-      [attachments, attachments.uploadedBy], [rfpRequoteRequests, rfpRequoteRequests.createdByUserId],
-      [chatMessages, chatMessages.authorUserId],
-      [chatMessageTemplates, chatMessageTemplates.createdBy], [bidNotes, bidNotes.authorId],
-      [rfpTeamMessages, rfpTeamMessages.authorUserId], [rfpPgRequests, rfpPgRequests.createdByUserId],
-    ] as const;
-    for (const [table, column] of protectedTables) {
+    for (const { kind, table, column } of USER_LINKED_RECORDS) {
+      if (kind !== 'blocked') continue;
       const existing = await tx.select({ id: column }).from(table).where(eq(column, userId)).limit(1);
       if (existing.length) return { status: 'error', message: '이 회원과 연결된 보존 대상 업무 기록이 있어 삭제할 수 없습니다.' };
     }

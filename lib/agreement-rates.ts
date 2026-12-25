@@ -5,13 +5,13 @@ import {
   MERCHANT_TIERS,
   MERCHANT_TIER_LABELS,
   isFlatFeeMethod,
+  isTieredMethod,
 } from '@/lib/types/bid';
 
 // Shared storage contract with bidit/lib/contract-doc/agreement.ts.
-// Percentage rates are fractions; virtual_account is integer KRW per payment.
-const tiered = new Set(['card', 'naver_pay', 'kakao_pay', 'toss_pay', 'apple_pay', 'samsung_pay']);
+// Percentage rates are fractions; flat-fee methods are integer KRW per payment.
 export const AGREEMENT_RATE_OPTIONS = PAYMENT_METHODS.flatMap((method) =>
-  tiered.has(method)
+  isTieredMethod(method)
     ? [
         { key: method, label: `${PAYMENT_METHOD_LABELS[method]} 단일요율`, flat: false },
         ...MERCHANT_TIERS.map((tier) => ({
@@ -34,7 +34,7 @@ export const AgreementRatesSchema = z
       if (
         (!keys.has(row.key) && !/^custom:[\s\S]{1,100}$/.test(row.key)) ||
         seen.has(row.key) ||
-        (row.key === 'virtual_account'
+        (isFlatFeeMethod(row.key)
           ? !Number.isInteger(row.rate) || row.rate > 1000000
           : row.rate > 1)
       ) {

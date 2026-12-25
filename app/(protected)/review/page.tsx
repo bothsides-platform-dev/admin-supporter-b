@@ -1,5 +1,5 @@
 import { listApplicationsPage, type PendingApplicationRow } from '@/lib/server/queries/admin/review';
-import { REVIEW_OPEN_STATUS } from '@/lib/review-queue';
+import { isReviewOpen, REVIEW_OPEN_STATUS } from '@/lib/review-queue';
 import { AdminPageHeader } from '@/components/AdminPageHeader';
 import { AdminDataTable, type AdminTableColumn } from '@/components/AdminDataTable';
 import { AdminListControls } from '@/components/AdminListControls';
@@ -51,7 +51,7 @@ export default async function ReviewListPage({
   const columns: AdminTableColumn<PendingApplicationRow>[] = [
     ...(canReview ? [{
       key: 'select', label: '선택', header: <BulkSelectAll name="applicationIds" label="현재 페이지에서 처리할 수 있는 신청 전체 선택" resetKey={selectionKey} />,
-      render: (app) => <input type="checkbox" name="applicationIds" value={app.applicationId} disabled={!['submitted', 'review_pending'].includes(app.status)} aria-label={`${app.workspaceName} 선택`} />,
+      render: (app) => <input type="checkbox" name="applicationIds" value={app.applicationId} disabled={!isReviewOpen(app.status)} aria-label={`${app.workspaceName} 선택`} />,
     } satisfies AdminTableColumn<PendingApplicationRow>] : []),
     { key: 'type', label: '유형', render: (app) => <span className="text-label-small rounded bg-surface-container px-2 py-0.5">{app.orgType === 'buyer' ? '구매사' : 'PG사'}</span> },
     { key: 'name', label: '회사명', render: (app) => <Link href={`/review/${app.applicationId}?returnTo=${encodeURIComponent(returnTo)}`} className="text-primary hover:underline">{app.workspaceName}</Link> },
@@ -108,7 +108,7 @@ export default async function ReviewListPage({
       </AdminListControls>
       <form action={bulkRequest}>
       <AdminDataTable caption="입점 신청 목록" rows={apps} columns={columns} getKey={(app) => app.applicationId} emptyMessage={filtered ? '검색 조건에 맞는 신청이 없습니다.' : status === REVIEW_OPEN_STATUS ? '처리할 입점 신청이 없습니다.' : '이 상태의 입점 신청이 없습니다.'} emptyAction={filtered ? { label: '필터 초기화', href: clearedListHref('/review', { status, sort: rawParams.sort }) } : undefined} />
-      {canReview && apps.some((app) => ['submitted', 'review_pending'].includes(app.status)) && (
+      {canReview && apps.some((app) => isReviewOpen(app.status)) && (
         <BulkSelectionBar name="applicationIds" hint="신청을 선택하면 한꺼번에 보완 요청을 보낼 수 있습니다." resetKey={selectionKey}>
           <label htmlFor="bulk-review-reason" className="text-label-small">선택한 신청에 보완 요청</label>
           <ReasonTemplatePicker templates={MORE_INFO_REASON_TEMPLATES} label="자주 쓰는 보완 사유" />

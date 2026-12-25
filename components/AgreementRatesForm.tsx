@@ -7,6 +7,7 @@ import {
   type AgreementRate,
 } from '@/lib/agreement-rates';
 import { saveAgreementRatesAction } from '@/lib/server/actions/admin/agreementRates';
+import { isFlatFeeMethod } from '@/lib/types/bid';
 
 const messages: Record<string, string> = {
   INVALID_INPUT: '수수료를 확인해주세요. 정률은 0~100%, 가상계좌는 건당 정수 금액으로 입력해요.',
@@ -27,7 +28,7 @@ export function AgreementRatesForm({
     Object.fromEntries(
       rates.map((r) => [
         r.key,
-        agreementRateInputValue(r.rate, r.key === 'virtual_account'),
+        agreementRateInputValue(r.rate, isFlatFeeMethod(r.key)),
       ]),
     ),
   );

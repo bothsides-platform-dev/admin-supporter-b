@@ -25,7 +25,7 @@ import {
   AGREEMENT_RATE_OPTIONS,
   agreementRateInputValue,
 } from '@/lib/agreement-rates';
-import { MERCHANT_TIER_LABELS, type MerchantTier } from '@/lib/types/bid';
+import { isFlatFeeMethod, MERCHANT_TIER_LABELS, type MerchantTier } from '@/lib/types/bid';
 export const metadata = { title: 'PG 즉시 가입 견적' };
 const path = '/instant-quotes';
 const field = 'w-full rounded border border-outline-variant px-2 py-1';
@@ -473,9 +473,9 @@ export default async function Page({
                         }{' '}
                         {agreementRateInputValue(
                           r.rate,
-                          r.key === 'virtual_account',
+                          isFlatFeeMethod(r.key),
                         )}
-                        {r.key === 'virtual_account' ? '원/건' : '%'}
+                        {isFlatFeeMethod(r.key) ? '원/건' : '%'}
                       </li>
                     ))}
                 </ul>

@@ -1,4 +1,5 @@
 import { count, eq, inArray, or } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import {
   attachments, bidNotes, bids, bidQuoteTemplates, chatConversations, chatMessageTemplates, chatMessages,
   columns, contracts, notifications, pgAgreementRates, pgProfiles, pgRecommendationMembers,
@@ -63,24 +64,32 @@ export async function getWorkspaceDeletionImpact(id: string): Promise<ImpactItem
   return counts.filter((item) => item.count > 0).map((item) => ({ ...item, kind: 'deleted' as const }));
 }
 
+/**
+ * 회원과 연결된 기록. `blocked` 는 다른 회원·워크스페이스의 거래와 대화 이력이기도 해서
+ * 하나라도 있으면 회원을 삭제하지 않는다. 화면의 안내와 deleteUserAction 의 거부가 모두
+ * 이 목록을 쓴다.
+ */
+export const USER_LINKED_RECORDS: { label: string; kind: ImpactItem['kind']; table: PgTable; column: PgColumn }[] = [
+  { label: '소속 멤버십', kind: 'deleted', table: workspaceMembers, column: workspaceMembers.userId },
+  { label: '생성한 RFP', kind: 'blocked', table: rfps, column: rfps.createdBy },
+  { label: '제출한 입찰', kind: 'blocked', table: bids, column: bids.submittedBy },
+  { label: '체결한 계약', kind: 'blocked', table: contracts, column: contracts.awardedBy },
+  { label: '업로드한 첨부파일', kind: 'blocked', table: attachments, column: attachments.uploadedBy },
+  { label: '발송한 초대', kind: 'deleted', table: workspaceInvitations, column: workspaceInvitations.invitedByUserId },
+  { label: '저장한 견적 템플릿', kind: 'deleted', table: bidQuoteTemplates, column: bidQuoteTemplates.createdBy },
+  { label: '작성한 채팅 템플릿', kind: 'blocked', table: chatMessageTemplates, column: chatMessageTemplates.createdBy },
+  { label: '생성한 재견적 요청', kind: 'blocked', table: rfpRequoteRequests, column: rfpRequoteRequests.createdByUserId },
+  { label: '작성한 채팅', kind: 'blocked', table: chatMessages, column: chatMessages.authorUserId },
+  { label: '작성한 입찰 메모', kind: 'blocked', table: bidNotes, column: bidNotes.authorId },
+  { label: '작성한 RFP 팀 메시지', kind: 'blocked', table: rfpTeamMessages, column: rfpTeamMessages.authorUserId },
+  { label: '생성한 RFP 참여 요청', kind: 'blocked', table: rfpPgRequests, column: rfpPgRequests.createdByUserId },
+];
+
 export async function getUserDeletionImpact(id: string): Promise<ImpactItem[]> {
   const db = actionDb();
-  const queries = [
-    ['소속 멤버십', db.select({ total: count() }).from(workspaceMembers).where(eq(workspaceMembers.userId, id))],
-    ['생성한 RFP', db.select({ total: count() }).from(rfps).where(eq(rfps.createdBy, id))],
-    ['제출한 입찰', db.select({ total: count() }).from(bids).where(eq(bids.submittedBy, id))],
-    ['체결한 계약', db.select({ total: count() }).from(contracts).where(eq(contracts.awardedBy, id))],
-    ['업로드한 첨부파일', db.select({ total: count() }).from(attachments).where(eq(attachments.uploadedBy, id))],
-    ['발송한 초대', db.select({ total: count() }).from(workspaceInvitations).where(eq(workspaceInvitations.invitedByUserId, id))],
-    ['저장한 견적 템플릿', db.select({ total: count() }).from(bidQuoteTemplates).where(eq(bidQuoteTemplates.createdBy, id))],
-    ['작성한 채팅 템플릿', db.select({ total: count() }).from(chatMessageTemplates).where(eq(chatMessageTemplates.createdBy, id))],
-    ['생성한 재견적 요청', db.select({ total: count() }).from(rfpRequoteRequests).where(eq(rfpRequoteRequests.createdByUserId, id))],
-    ['작성한 채팅', db.select({ total: count() }).from(chatMessages).where(eq(chatMessages.authorUserId, id))],
-    ['작성한 입찰 메모', db.select({ total: count() }).from(bidNotes).where(eq(bidNotes.authorId, id))],
-    ['작성한 RFP 팀 메시지', db.select({ total: count() }).from(rfpTeamMessages).where(eq(rfpTeamMessages.authorUserId, id))],
-    ['생성한 RFP 참여 요청', db.select({ total: count() }).from(rfpPgRequests).where(eq(rfpPgRequests.createdByUserId, id))],
-  ] as const;
-  const counts = await Promise.all(queries.map(async ([label, query]) => ({ label, count: Number((await query)[0]?.total ?? 0) })));
-  const protectedLabels = new Set(['생성한 RFP', '제출한 입찰', '체결한 계약', '업로드한 첨부파일', '생성한 재견적 요청', '작성한 채팅', '작성한 채팅 템플릿', '작성한 입찰 메모', '작성한 RFP 팀 메시지', '생성한 RFP 참여 요청']);
-  return counts.filter((item) => item.count > 0).map((item) => ({ ...item, kind: protectedLabels.has(item.label) ? 'blocked' as const : 'deleted' as const }));
+  const items = await Promise.all(USER_LINKED_RECORDS.map(async ({ label, kind, table, column }) => {
+    const [row] = await db.select({ total: count() }).from(table).where(eq(column, id));
+    return { label, count: Number(row?.total ?? 0), kind };
+  }));
+  return items.filter((item) => item.count > 0);
 }

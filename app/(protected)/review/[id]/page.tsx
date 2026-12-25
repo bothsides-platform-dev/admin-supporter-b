@@ -19,6 +19,7 @@ import type { MerchantTier } from '@/lib/types/biz-profile';
 import { normalizeBizNo } from '@/lib/biz-no';
 import { requireAdminSession } from '@/lib/auth/admin-session';
 import { hasPermission } from '@/lib/auth/permissions';
+import { isReviewWaiting } from '@/lib/review-queue';
 import { getNextReviewApplicationId } from '@/lib/server/queries/admin/nextReview';
 import type { ReviewSnapshot } from '@/lib/server/actions/admin/reviewApplication';
 
@@ -55,8 +56,7 @@ export default async function ReviewDetailPage({
   const bizNo = normalizeBizNo(application.orgType === 'buyer' ? bizProfile?.bizNo : pgProfile?.bizNo);
   const moneypinUrl = bizNo ? `https://moneypin.biz/bizno/detail/${bizNo}/` : null;
 
-  const canAct =
-    canReview && ['submitted', 'review_pending', 'needs_more_info'].includes(application.status);
+  const canAct = canReview && isReviewWaiting(application.status);
   const reviewSnapshot: ReviewSnapshot = {
     status: application.status as ReviewSnapshot['status'],
     reviewedAt: application.reviewedAt?.toISOString() ?? null,
