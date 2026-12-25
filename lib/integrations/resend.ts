@@ -33,12 +33,6 @@ function getClient(apiKey: string): Resend {
   return cachedClient;
 }
 
-// Test hook — clear the cached client so a different API key (or no key) can
-// be re-evaluated between tests. Production code never calls this.
-export function __resetResendClientForTest(): void {
-  cachedClient = null;
-}
-
 export const ResendSender: Sender = async (entry) => {
   const apiKey = process.env.RESEND_API_KEY;
 
