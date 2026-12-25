@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, dateBounds, pageNumber, type ListParams } from '@/lib/admin-list';
+import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { users, workspaceMembers, workspaces } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 
@@ -36,6 +37,7 @@ export type UserDetailResult = {
 };
 
 export async function listUsersPage(opts: ListParams = {}) {
+  await requireAdminPermission('data.view');
   const { fromDate, toDate } = dateBounds(opts.from, opts.to);
   const where = and(
     opts.status === 'deleted' ? isNotNull(users.deletedAt) : isNull(users.deletedAt),

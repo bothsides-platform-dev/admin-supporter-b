@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { adminAuditLogs, bids, verificationApplications, workspaces } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 import { isUuid } from '@/lib/utils';
@@ -42,6 +43,7 @@ function auditConditions(filters: AuditFilters): SQL[] {
 }
 
 export async function listAuditLogs(filters: AuditFilters = {}) {
+  await requireAdminPermission('audit.view');
   if ((filters.entityId && !isAuditUuid(filters.entityId.trim())) || (filters.workspaceId && !isAuditUuid(filters.workspaceId.trim()))) {
     return { rows: [], total: 0, page: 1, pageSize: AUDIT_PAGE_SIZE, error: '대상 ID와 워크스페이스 ID는 올바른 UUID여야 합니다.' };
   }

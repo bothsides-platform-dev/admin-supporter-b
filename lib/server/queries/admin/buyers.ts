@@ -1,6 +1,7 @@
 import { getWorkspaceAdminUser } from './workspaceOwner';
 import { and, asc, desc, eq, gte, ilike, lt, sql } from 'drizzle-orm';
 import { ADMIN_PAGE_SIZE, dateBounds, pageNumber, type ListParams } from '@/lib/admin-list';
+import { requireAdminPermission } from '@/lib/auth/admin-session';
 import { workspaces, rfps, bizProfiles, verificationApplications } from '@/lib/db/schema';
 import { actionDb } from '@/lib/server/actions/auth/_shared';
 import type { MerchantTier } from '@/lib/types/biz-profile';
@@ -24,6 +25,7 @@ export type RfpRow = {
 export type WorkspaceFullRow = typeof workspaces.$inferSelect;
 
 export async function listBuyersPage(opts: ListParams = {}) {
+  await requireAdminPermission('data.view');
   const { fromDate, toDate } = dateBounds(opts.from, opts.to);
   const where = and(eq(workspaces.type, 'buyer'), opts.q ? ilike(workspaces.name, `%${opts.q}%`) : undefined,
     ['pending', 'active', 'suspended'].includes(opts.status ?? '') ? eq(workspaces.status, opts.status as 'pending' | 'active' | 'suspended') : undefined,
